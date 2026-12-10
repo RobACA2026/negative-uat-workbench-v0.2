@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import os
 import uuid
@@ -20,6 +21,20 @@ st.set_page_config(
     layout="wide",
 )
 
+ROLE_OPTIONS = [
+    "Risk Manager 1",
+    "Risk Manager 2",
+    "Project Manager 1",
+    "Project Manager 2",
+]
+
+ROLE_PASSWORDS: Dict[str, str] = {
+    "Risk Manager 1": "password",
+    "Risk Manager 2": "password",
+    "Project Manager 1": "password",
+    "Project Manager 2": "password",
+}
+
 # =====================================================================
 # DETERMINISTIC HELPERS (ZERO AI / PURE RULE & HASH LOGIC)
 # =====================================================================
@@ -27,6 +42,13 @@ st.set_page_config(
 
 def sha256_canonical(obj: Any) -> str:
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
+
+
+def verify_role_password(role_name: str, entered_password: str) -> bool:
+    expected = ROLE_PASSWORDS.get(role_name)
+    if expected is None or not isinstance(entered_password, str):
+        return False
+    return hmac.compare_digest(entered_password, expected)
 
 
 def parse_iso_utc(ts: str) -> datetime | None:
@@ -90,28 +112,35 @@ def enforce_layer_boundary(
     }
 
 
-def validate_maker_checker_controls(
-    author_a_id: str,
-    author_b_id: str,
-    approver_id: str,
-    dual_verification_required: bool,
+def validate_signoff_controls(
+    test_author_role: str,
+    test_author_password: str,
+    approver_role: str,
+    approver_password: str,
+    dual_verification_checked: bool,
 ) -> Tuple[bool, List[str]]:
-    """Validates distinct author and approver identities when dual verification is required."""
-    a1 = author_a_id.strip()
-    a2 = author_b_id.strip()
-    app = approver_id.strip()
+    """Validates distinct test author and approver roles, role passwords, and dual-verification signoff."""
     errors: List[str] = []
 
-    if not a1 or not a2 or not app:
-        errors.append("Primary Author ID, Verification Author ID, and Approver ID must be non-empty.")
+    if test_author_role.strip() == approver_role.strip():
+        errors.append(
+            "Sign-off violation: Test Author ID and Approver ID cannot be the same person/role."
+        )
 
-    if dual_verification_required:
-        if a1 and a2 and a1 == a2:
-            errors.append("Sign-off violation: Verification Author ID cannot match Primary Author ID.")
-        if a1 and app and a1 == app:
-            errors.append("Sign-off violation: Approver ID cannot match Primary Author ID.")
-        if a2 and app and a2 == app:
-            errors.append("Sign-off violation: Approver ID cannot match Verification Author ID.")
+    if not verify_role_password(test_author_role, test_author_password):
+        errors.append(
+            f"Authentication failed for Test Author ({test_author_role}): enter valid password."
+        )
+
+    if not verify_role_password(approver_role, approver_password):
+        errors.append(
+            f"Authentication failed for Approver ({approver_role}): enter valid password."
+        )
+
+    if not dual_verification_checked:
+        errors.append(
+            "Dual-Verification Check required: confirm that the natural-language rule and cryptographic rule match before locking."
+        )
 
     return len(errors) == 0, errors
 
@@ -320,10 +349,8 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
         else "Identifier mod-97 checksum results are recorded in the trace without blocking."
     )
     signoff_desc = (
-        f"Dual sign-off required (Author A: {cfg['author_a_id']}, "
-        f"Author B: {cfg['author_b_id']}, Approver: {cfg['approver_id']})."
-        if cfg["dual_verification_required"]
-        else f"Single operator sign-off enabled (Author: {cfg['author_a_id']})."
+        f"Dual-Verification Check confirmed (Test Author: {cfg['test_author_role']}, "
+        f"Approver: {cfg['approver_role']})."
     )
 
     return (
@@ -359,18 +386,12 @@ def build_machine_rule_package(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "identifier_checksum_policy": cfg["checksum_mode"],
         "multi_breach_reporting": "LIST_ALL_BREACHED_REASONS",
         "governance_controls": {
-            "dual_verification_required": bool(cfg["dual_verification_required"]),
-            "author_a_id": cfg["author_a_id"],
-            "author_b_id": cfg["author_b_id"],
-            "approver_id": cfg["approver_id"],
-            "maker_checker_distinct": len(
-                {
-                    cfg["author_a_id"].strip(),
-                    cfg["author_b_id"].strip(),
-                    cfg["approver_id"].strip(),
-                }
-            )
-            >= 2,
+            "dual_verification_confirmed": bool(cfg["dual_verification_confirmed"]),
+            "test_author_id": cfg["test_author_role"],
+            "approver_id": cfg["approver_role"],
+            "test_author_authenticated": bool(cfg["test_author_authenticated"]),
+            "approver_authenticated": bool(cfg["approver_authenticated"]),
+            "distinct_roles_verified": cfg["test_author_role"] != cfg["approver_role"],
         },
         "drift_tripwires": {
             "valid_until_utc": cfg["rule_valid_until_utc"],
@@ -614,6 +635,9 @@ def render_uniform_test_code(cfg: Dict[str, Any], vectors: List[Dict[str, Any]])
         "max_daily_events": int(cfg["max_daily_count"]),
         "scope_mode": cfg["scope_mode"],
         "identifier_checksum_policy": cfg["checksum_mode"],
+        "test_author_id": cfg["test_author_role"],
+        "approver_id": cfg["approver_role"],
+        "dual_verification_confirmed": bool(cfg["dual_verification_confirmed"]),
     }
     rule_literal = json.dumps(rule_payload, indent=2)
     vectors_literal = json.dumps(vectors, indent=2)
@@ -695,7 +719,7 @@ def create_new_handoff_pack() -> Dict[str, Any]:
 
 
 def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
-    """Builds a clean Markdown export pack with rules, uniform test cases, and runnable test code."""
+    """Builds a clean Markdown export pack with rules, audit trail, uniform test cases, and runnable test code."""
     lines = [
         "# Rule & Boundary Test Export Pack",
         f"- **Pack ID:** `{pack['pack_id']}`",
@@ -704,17 +728,33 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
         f"- **Total Rules in Pack:** {len(pack['rules'])}",
         f"- **Total Test Cases:** {sum(len(r['test_cases']) for r in pack['rules'])}",
         "",
-        "---",
-        "",
+        "## Audit Trail: Rules & Creators",
+        "| Rule ID | Version | Subject | Test Author ID | Approver ID | Dual-Verification Check | Bound Policy Hash | Saved (UTC) |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
+    for entry in pack["rules"]:
+        mr = entry["machine_rule_package"]["machine_rule"]
+        gc = entry.get("governance_checks", {})
+        lines.append(
+            f"| `{mr['rule_id']}` | `{mr['rule_version']}` | `{mr['subject_id']}` | "
+            f"`{gc.get('test_author_id', '')}` | `{gc.get('approver_id', '')}` | "
+            f"`{'CONFIRMED' if gc.get('dual_verification_confirmed') else 'UNCONFIRMED'}` | "
+            f"`{entry['machine_rule_package']['bound_policy_hash']}` | `{entry.get('saved_at_utc', '')}` |"
+        )
+
+    lines.extend(["", "---", ""])
     for idx, entry in enumerate(pack["rules"], start=1):
         mr = entry["machine_rule_package"]["machine_rule"]
+        gc = entry.get("governance_checks", {})
         lines.extend(
             [
                 f"## {idx}. {mr['subject_id']} | {mr['rule_id']} ({mr['rule_version']})",
+                f"- **Test Author ID:** `{gc.get('test_author_id', '')}`",
+                f"- **Approver ID:** `{gc.get('approver_id', '')}`",
+                f"- **Dual-Verification Check:** `{'Confirmed' if gc.get('dual_verification_confirmed') else 'Not Confirmed'}`",
                 f"- **RFC 8785 Payload SHA-256:** `{entry['machine_rule_package']['rfc8785_payload_sha256']}`",
                 f"- **Bound Policy Hash:** `{entry['machine_rule_package']['bound_policy_hash']}`",
-                f"- **Rule Source:** `{entry['mirror_source']}`",
+                f"- **Rule Mode:** `{entry['rule_mode']}`",
                 f"- **Rule Summary:** {entry['human_rule_text']}",
                 "",
                 "### Rule Definition (JSON)",
@@ -803,7 +843,7 @@ passing and failing/refused test inputs, and export standalone test code and rul
 
 1. **Same Test Format, Mixed Outcomes:** Every test case uses the same input structure (`amount`, `prior_daily_amount`, `prior_daily_count`, `route_scope`, `target_identifier`) and runs through the same rule evaluator so some pass (`PERMIT`) and others fail/refuse (`REFUSE`).
 2. **Test Completeness & Hash Binding:** Checks distinct test cases before export and binds rule definitions to canonical SHA-256 digests.
-3. **Sign-Off, Override, Cutoff & Drift Guardrails:** Supports distinct signer checks, 24h-48h override TTLs, rolling 30-day sign-off gates, drift bounds, and timestamp cutoff rules.
+3. **Role Sign-Off, Override, Cutoff & Drift Guardrails:** Enforces distinct Test Author and Approver roles with password verification, Dual-Verification Check, 24h-48h override TTLs, rolling 30-day sign-off gates, drift bounds, and timestamp cutoff rules.
         """
     )
 
@@ -857,7 +897,7 @@ with tab2:
         st.dataframe(pd.DataFrame(results), use_container_width=True)
 
 # =====================================================================
-# TAB 3: RULE BUILDER & TEST GENERATOR (A -> B -> C -> D)
+# TAB 3: RULE BUILDER & TEST GENERATOR (A -> B -> C -> D -> AUDIT)
 # =====================================================================
 with tab3:
     st.subheader("Rule Builder & Test Generator")
@@ -867,14 +907,14 @@ with tab3:
     )
 
     # -----------------------------------------------------------------
-    # SECTION A: STARTING RULE TEMPLATE (OPTIONAL)
+    # SECTION A: CREATE A CUSTOM RULE OR MIRROR IMPORT
     # -----------------------------------------------------------------
     with st.container(border=True):
-        st.markdown("### A. Starting Rule Template (Optional)")
-        rule_templates = {
-            "Blank / Custom Rule (Enter Your Own Limits)": {
+        st.markdown("### A. Select a Mirror Import or Create a Custom Rule")
+        rule_mode_options = {
+            "Create a Custom Rule": {
                 "source_id": "CUSTOM-RULE",
-                "note": "Start from a clean custom threshold configuration.",
+                "note": "Create a custom rule with your own threshold limits and controls.",
                 "subject_id": "SUBJ-01",
                 "rule_id": "RULE-001",
                 "rule_version": "v1.0.0",
@@ -888,11 +928,11 @@ with tab3:
                 "cutoff_eval_event": "EXECUTION_COMMIT_UTC",
                 "checksum_mode": "LOG_ONLY",
             },
-            "Sample Limit Set A (Strict Single & Daily Caps)": {
-                "source_id": "SAMPLE-SET-A",
-                "note": "Example threshold set with single cap 5,000, daily cap 12,000, and max 2 events per window.",
-                "subject_id": "SUBJ-A",
-                "rule_id": "RULE-CAP-A",
+            "Mirror Import": {
+                "source_id": "MIRROR-IMPORT",
+                "note": "Import a baseline rule configuration from Mirror for boundary and test generation.",
+                "subject_id": "SUBJ-MIRROR-01",
+                "rule_id": "RULE-MIRROR-001",
                 "rule_version": "v1.1.0",
                 "unit": "GBP",
                 "max_single_amount": 5000.0,
@@ -904,31 +944,15 @@ with tab3:
                 "cutoff_eval_event": "EXECUTION_COMMIT_UTC",
                 "checksum_mode": "ENFORCE_REFUSAL",
             },
-            "Sample Limit Set B (Cross-Scope & Higher Volume)": {
-                "source_id": "SAMPLE-SET-B",
-                "note": "Example threshold set allowing cross-scope targets up to 50,000 single / 100,000 daily and 5 events.",
-                "subject_id": "SUBJ-B",
-                "rule_id": "RULE-CAP-B",
-                "rule_version": "v1.2.0",
-                "unit": "EUR",
-                "max_single_amount": 50000.0,
-                "max_daily_amount": 100000.0,
-                "max_daily_count": 5,
-                "scope_mode": "CROSS_SCOPE_ALLOWED",
-                "window_mode": "UTC_CALENDAR_DAY",
-                "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY",
-                "cutoff_eval_event": "QUEUE_INTAKE_UTC",
-                "checksum_mode": "ENFORCE_REFUSAL",
-            },
         }
 
-        selected_preset_name = st.selectbox(
-            "Select a Starting Template or Custom Rule",
-            options=list(rule_templates.keys()),
+        selected_mode = st.selectbox(
+            "Select a Mirror Import or Create a Custom Rule",
+            options=["Create a Custom Rule", "Mirror Import"],
             key="mirror_import_select",
         )
-        preset = rule_templates[selected_preset_name]
-        st.info(f"**Template (`{preset['source_id']}`):** {preset['note']}")
+        preset = rule_mode_options[selected_mode]
+        st.info(f"**Mode (`{preset['source_id']}`):** {preset['note']}")
 
     # -----------------------------------------------------------------
     # SECTION B: RULE PARAMETERS, BOUNDARIES & CONTROLS
@@ -1018,7 +1042,7 @@ with tab3:
                 "zero-event cooldown before a new rule version takes effect."
             )
 
-        st.markdown("**Identifier Checksum & Sign-Off Controls**")
+        st.markdown("**Identifier Checksum & Role Sign-Off Controls**")
         r4c1, r4c2, r4c3, r4c4 = st.columns(4)
         checksum_mode = r4c1.selectbox(
             "Identifier Mod-97 Handling",
@@ -1026,18 +1050,20 @@ with tab3:
             index=0 if preset["checksum_mode"] == "LOG_ONLY" else 1,
             key="b_iban_mode",
         )
-        author_a_id = r4c2.text_input(
-            "Primary Author ID", value="AUTHOR-01", key="b_cert1_author"
+        test_author_role = r4c2.selectbox(
+            "Test Author ID",
+            options=ROLE_OPTIONS,
+            index=0,
+            key="b_test_author_role",
         )
-        author_b_id = r4c3.text_input(
-            "Test Author ID", value="TEST-AUTHOR-02", key="b_cert2_author"
+        test_author_password = r4c3.text_input(
+            "Test Author Password",
+            type="password",
+            value="",
+            help="Password for Test Author ID",
+            key="b_test_author_pw",
         )
-        approver_id = r4c4.text_input(
-            "Approver ID", value="APPROVER-01", key="b_approver_id"
-        )
-
-        r4b1, r4b2 = st.columns([1, 2])
-        min_distinct_hypotheses = r4b1.number_input(
+        min_distinct_hypotheses = r4c4.number_input(
             "Min Distinct Test Cases for Export",
             min_value=1,
             max_value=20,
@@ -1045,9 +1071,25 @@ with tab3:
             step=1,
             key="b_min_hypotheses",
         )
-        dual_verification_required = r4b2.checkbox(
-            "Require Distinct Author & Approver Identities",
-            value=True,
+
+        r4b1, r4b2 = st.columns(2)
+        approver_role = r4b1.selectbox(
+            "Approver ID",
+            options=ROLE_OPTIONS,
+            index=1,
+            key="b_approver_role",
+        )
+        approver_password = r4b2.text_input(
+            "Approver Password",
+            type="password",
+            value="",
+            help="Password for Approver ID",
+            key="b_approver_pw",
+        )
+
+        dual_verification_confirmed = st.checkbox(
+            "Dual-Verification Check: I confirmed the natural-language rule and cryptographic rule match before locking",
+            value=False,
             key="b_dual_verify",
         )
 
@@ -1091,11 +1133,12 @@ with tab3:
             "Observed Dissipativity Ratio", min_value=0.0, max_value=2.0, value=0.95, step=0.05, key="b_obs_diss"
         )
 
-        maker_checker_valid, mc_errors = validate_maker_checker_controls(
-            author_a_id,
-            author_b_id,
-            approver_id,
-            dual_verification_required,
+        signoff_valid, signoff_errors = validate_signoff_controls(
+            test_author_role=test_author_role,
+            test_author_password=test_author_password,
+            approver_role=approver_role,
+            approver_password=approver_password,
+            dual_verification_checked=dual_verification_confirmed,
         )
         bg_eval = evaluate_override_window(
             override_requested=override_requested,
@@ -1114,8 +1157,8 @@ with tab3:
             min_dissipativity_floor=float(min_dissipativity_floor),
         )
 
-        if not maker_checker_valid:
-            for err in mc_errors:
+        if not signoff_valid:
+            for err in signoff_errors:
                 st.error(err)
 
         if override_requested and not bg_eval["permitted"]:
@@ -1135,7 +1178,7 @@ with tab3:
         convert_clicked = st.button(
             "Generate Rule & Uniform Test Suite",
             type="primary",
-            disabled=(not maker_checker_valid or (override_requested and not bg_eval["permitted"])),
+            disabled=(not signoff_valid or (override_requested and not bg_eval["permitted"])),
             key="b_convert_btn",
         )
 
@@ -1143,6 +1186,7 @@ with tab3:
             layer_check = enforce_layer_boundary("MIRROR", "NEGATIVE_UAT", "RULE_COMPILER")
             cfg = {
                 "stage_origin": layer_check["stage_origin"],
+                "rule_mode": selected_mode,
                 "mirror_source": preset["source_id"],
                 "subject_id": subject_id.strip(),
                 "rule_id": rule_id.strip(),
@@ -1157,10 +1201,11 @@ with tab3:
                 "effective_from_utc": effective_from_utc.strip(),
                 "cutoff_eval_event": cutoff_eval_event,
                 "checksum_mode": checksum_mode,
-                "author_a_id": author_a_id.strip(),
-                "author_b_id": author_b_id.strip(),
-                "approver_id": approver_id.strip(),
-                "dual_verification_required": dual_verification_required,
+                "test_author_role": test_author_role,
+                "approver_role": approver_role,
+                "test_author_authenticated": verify_role_password(test_author_role, test_author_password),
+                "approver_authenticated": verify_role_password(approver_role, approver_password),
+                "dual_verification_confirmed": bool(dual_verification_confirmed),
                 "min_distinct_hypotheses": int(min_distinct_hypotheses),
                 "rule_valid_until_utc": rule_valid_until_utc.strip(),
                 "max_norm_drift": float(max_norm_drift),
@@ -1190,7 +1235,7 @@ with tab3:
         snap = st.session_state.compiled_rule_snapshot
         if snap is None:
             st.info(
-                "Enter your rule parameters in Section B and click "
+                "Select a mode in Section A, configure your rule and sign-off in Section B, and click "
                 "**Generate Rule & Uniform Test Suite** to inspect the rule definition."
             )
         else:
@@ -1200,8 +1245,13 @@ with tab3:
                 st.markdown("**Readable Rule Summary**")
                 st.success(snap["human_rule_text"])
                 st.markdown("**Key Control Bindings**")
-                st.write(f"- **Stage Origin:** `{snap['config']['stage_origin']}`")
-                st.write(f"- **Rule Source:** `{snap['config']['mirror_source']}`")
+                st.write(f"- **Rule Mode:** `{snap['config']['rule_mode']}` (`{snap['config']['mirror_source']}`)")
+                st.write(f"- **Test Author ID:** `{snap['config']['test_author_role']}`")
+                st.write(f"- **Approver ID:** `{snap['config']['approver_role']}`")
+                st.write(
+                    f"- **Dual-Verification Check:** "
+                    f"`{'CONFIRMED' if snap['config']['dual_verification_confirmed'] else 'UNCONFIRMED'}`"
+                )
                 st.write(f"- **Scope Mode:** `{snap['config']['scope_mode']}`")
                 st.write(
                     f"- **Window & Carryover:** `{snap['config']['window_mode']}` / "
@@ -1211,11 +1261,6 @@ with tab3:
                 st.write(
                     f"- **Hash Binding:** `{hash_check['reason_code']}` "
                     f"(`{snap['machine_rule_package']['bound_policy_hash']}`)"
-                )
-                st.write(
-                    f"- **Drift Status:** `{snap['config']['drift_tripwire']['status']}` "
-                    f"(route: `{snap['config']['drift_tripwire']['route_to']}`, "
-                    f"valid until `{snap['config']['rule_valid_until_utc']}`)"
                 )
 
             with right_col:
@@ -1394,15 +1439,18 @@ with tab3:
                         st.error(f"Hash binding blocked: {hash_gate['reason_code']}")
                     else:
                         layer_bridge = enforce_layer_boundary("NEGATIVE_UAT", "BRIDGE", "EXPORT_GATE")
+                        saved_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                         pack_entry = {
                             "stage_origin": layer_bridge["stage_origin"],
-                            "saved_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "saved_at_utc": saved_utc,
+                            "rule_mode": snap["config"]["rule_mode"],
                             "mirror_source": snap["config"]["mirror_source"],
                             "human_rule_text": snap["human_rule_text"],
                             "machine_rule_package": snap["machine_rule_package"],
                             "governance_checks": {
-                                "author_id": snap["config"]["author_b_id"],
-                                "approver_id": snap["config"]["approver_id"],
+                                "test_author_id": snap["config"]["test_author_role"],
+                                "approver_id": snap["config"]["approver_role"],
+                                "dual_verification_confirmed": snap["config"]["dual_verification_confirmed"],
                                 "valid_until_utc": snap["config"]["rule_valid_until_utc"],
                                 "bound_policy_hash": snap["machine_rule_package"]["bound_policy_hash"],
                                 "completeness": completeness,
@@ -1433,8 +1481,8 @@ with tab3:
                         st.session_state.pack_reset_notice = None
                         st.success(
                             f"Saved `{snap['config']['subject_id']} / {snap['config']['rule_id']} "
-                            f"({snap['config']['rule_version']})` with {len(all_vectors)} uniform test cases into "
-                            f"`{st.session_state.handoff_pack['pack_id']}`."
+                            f"({snap['config']['rule_version']})` created by `{snap['config']['test_author_role']}` "
+                            f"(approved by `{snap['config']['approver_role']}`) into `{st.session_state.handoff_pack['pack_id']}`."
                         )
 
             with col_new:
@@ -1448,7 +1496,7 @@ with tab3:
                     st.rerun()
 
     # -----------------------------------------------------------------
-    # RECORDED RULES IN EXPORT PACK & DOWNLOAD BUTTONS
+    # RECORDED RULES IN EXPORT PACK, AUDIT SECTION & DOWNLOAD BUTTONS
     # -----------------------------------------------------------------
     with st.container(border=True):
         pack = st.session_state.handoff_pack
@@ -1461,18 +1509,41 @@ with tab3:
             summary_rows = []
             for r in pack["rules"]:
                 mr = r["machine_rule_package"]["machine_rule"]
+                gc = r.get("governance_checks", {})
                 summary_rows.append(
                     {
                         "Subject": mr["subject_id"],
                         "Rule ID": mr["rule_id"],
                         "Version": mr["rule_version"],
+                        "Mode": r.get("rule_mode", mr["rule_id"]),
                         "Scope": mr["scope_mode"],
-                        "Window": f"{mr['window_mode']} / {mr['window_carryover_policy']}",
                         "RFC 8785 SHA-256": r["machine_rule_package"]["rfc8785_payload_sha256"][:16] + "...",
                         "Test Cases": len(r["test_cases"]),
                     }
                 )
             st.dataframe(pd.DataFrame(summary_rows), use_container_width=True)
+
+            st.markdown("#### Audit Log: Recorded Rules & Creators")
+            audit_rows = []
+            for r in pack["rules"]:
+                mr = r["machine_rule_package"]["machine_rule"]
+                gc = r.get("governance_checks", {})
+                audit_rows.append(
+                    {
+                        "Rule ID": mr["rule_id"],
+                        "Version": mr["rule_version"],
+                        "Subject": mr["subject_id"],
+                        "Mode": r.get("rule_mode", ""),
+                        "Test Author ID (Creator)": gc.get("test_author_id", ""),
+                        "Approver ID": gc.get("approver_id", ""),
+                        "Dual-Verification Check": (
+                            "CONFIRMED" if gc.get("dual_verification_confirmed") else "UNCONFIRMED"
+                        ),
+                        "Bound Policy Hash": r["machine_rule_package"]["bound_policy_hash"],
+                        "Saved At (UTC)": r.get("saved_at_utc", ""),
+                    }
+                )
+            st.dataframe(pd.DataFrame(audit_rows), use_container_width=True)
 
             dl1, dl2 = st.columns(2)
             dl1.download_button(
