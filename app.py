@@ -330,7 +330,7 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
     """Deterministically renders a readable policy summary from rule parameters."""
     scope_text = (
         "domestic transfers only (international transfers blocked)"
-        if cfg["scope_mode"] == "INTERNAL_ONLY"
+        if cfg["scope_mode"] == "DOMESTIC_ONLY"
         else "both domestic and international transfers"
     )
     window_desc = (
@@ -791,6 +791,85 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def build_current_rule_config_from_ui(
+    selected_mode: str,
+    preset: Dict[str, Any],
+    subject_id: str,
+    rule_id: str,
+    rule_version: str,
+    unit: str,
+    max_single_amount: float,
+    max_daily_amount: float,
+    max_daily_count: int,
+    scope_mode: str,
+    window_mode: str,
+    window_carryover_policy: str,
+    effective_from_utc: str,
+    cutoff_eval_event: str,
+    checksum_mode: str,
+    test_author_role: str,
+    approver_role: str,
+    test_author_password: str,
+    approver_password: str,
+    dual_verification_confirmed: bool,
+    min_distinct_hypotheses: int,
+    rule_valid_until_utc: str,
+    max_norm_drift: float,
+    min_dissipativity_floor: float,
+    observed_norm_drift: float,
+    observed_dissipativity_ratio: float,
+    bg_eval: Dict[str, Any],
+    drift_eval: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Builds the authoritative rule config directly from current Section B parameters."""
+    layer_check = enforce_layer_boundary("MIRROR", "NEGATIVE_UAT", "RULE_COMPILER")
+    return {
+        "stage_origin": layer_check["stage_origin"],
+        "rule_mode": selected_mode,
+        "mirror_source": preset["source_id"],
+        "subject_id": subject_id.strip(),
+        "rule_id": rule_id.strip(),
+        "rule_version": rule_version.strip(),
+        "unit": unit,
+        "max_single_amount": float(max_single_amount),
+        "max_daily_amount": float(max_daily_amount),
+        "max_daily_count": int(max_daily_count),
+        "scope_mode": scope_mode,
+        "window_mode": window_mode,
+        "window_carryover_policy": window_carryover_policy,
+        "effective_from_utc": effective_from_utc.strip(),
+        "cutoff_eval_event": cutoff_eval_event,
+        "checksum_mode": checksum_mode,
+        "test_author_role": test_author_role,
+        "approver_role": approver_role,
+        "test_author_authenticated": verify_role_password(test_author_role, test_author_password),
+        "approver_authenticated": verify_role_password(approver_role, approver_password),
+        "dual_verification_confirmed": bool(dual_verification_confirmed),
+        "min_distinct_hypotheses": int(min_distinct_hypotheses),
+        "rule_valid_until_utc": rule_valid_until_utc.strip(),
+        "max_norm_drift": float(max_norm_drift),
+        "min_dissipativity_floor": float(min_dissipativity_floor),
+        "observed_norm_drift": float(observed_norm_drift),
+        "observed_dissipativity_ratio": float(observed_dissipativity_ratio),
+        "override_window": bg_eval,
+        "drift_tripwire": drift_eval,
+    }
+
+
+def compile_rule_snapshot(cfg: Dict[str, Any], existing_custom_cases: List[Dict[str, Any]] | None = None) -> Dict[str, Any]:
+    """Compiles human text, canonical machine_rule package, and uniform test cases from one config."""
+    pkg = build_machine_rule_package(cfg)
+    human_txt = build_human_rule_text(cfg)
+    auto_vectors = generate_uniform_test_cases(cfg, pkg)
+    return {
+        "config": cfg,
+        "human_rule_text": human_txt,
+        "machine_rule_package": pkg,
+        "auto_vectors": auto_vectors,
+        "compiled_from_hash": pkg["bound_policy_hash"],
+    }
+
+
 # =====================================================================
 # SESSION STATE INITIALIZATION
 # =====================================================================
@@ -1185,48 +1264,37 @@ with tab3:
         )
 
         if convert_clicked:
-            layer_check = enforce_layer_boundary("MIRROR", "NEGATIVE_UAT", "RULE_COMPILER")
-            cfg = {
-                "stage_origin": layer_check["stage_origin"],
-                "rule_mode": selected_mode,
-                "mirror_source": preset["source_id"],
-                "subject_id": subject_id.strip(),
-                "rule_id": rule_id.strip(),
-                "rule_version": rule_version.strip(),
-                "unit": unit,
-                "max_single_amount": max_single_amount,
-                "max_daily_amount": max_daily_amount,
-                "max_daily_count": max_daily_count,
-                "scope_mode": scope_mode,
-                "window_mode": window_mode,
-                "window_carryover_policy": window_carryover_policy,
-                "effective_from_utc": effective_from_utc.strip(),
-                "cutoff_eval_event": cutoff_eval_event,
-                "checksum_mode": checksum_mode,
-                "test_author_role": test_author_role,
-                "approver_role": approver_role,
-                "test_author_authenticated": verify_role_password(test_author_role, test_author_password),
-                "approver_authenticated": verify_role_password(approver_role, approver_password),
-                "dual_verification_confirmed": bool(dual_verification_confirmed),
-                "min_distinct_hypotheses": int(min_distinct_hypotheses),
-                "rule_valid_until_utc": rule_valid_until_utc.strip(),
-                "max_norm_drift": float(max_norm_drift),
-                "min_dissipativity_floor": float(min_dissipativity_floor),
-                "observed_norm_drift": float(observed_norm_drift),
-                "observed_dissipativity_ratio": float(observed_dissipativity_ratio),
-                "override_window": bg_eval,
-                "drift_tripwire": drift_eval,
-            }
-            pkg = build_machine_rule_package(cfg)
-            human_txt = build_human_rule_text(cfg)
-            auto_vectors = generate_uniform_test_cases(cfg, pkg)
-
-            st.session_state.compiled_rule_snapshot = {
-                "config": cfg,
-                "human_rule_text": human_txt,
-                "machine_rule_package": pkg,
-                "auto_vectors": auto_vectors,
-            }
+            cfg = build_current_rule_config_from_ui(
+                selected_mode=selected_mode,
+                preset=preset,
+                subject_id=subject_id,
+                rule_id=rule_id,
+                rule_version=rule_version,
+                unit=unit,
+                max_single_amount=max_single_amount,
+                max_daily_amount=max_daily_amount,
+                max_daily_count=max_daily_count,
+                scope_mode=scope_mode,
+                window_mode=window_mode,
+                window_carryover_policy=window_carryover_policy,
+                effective_from_utc=effective_from_utc,
+                cutoff_eval_event=cutoff_eval_event,
+                checksum_mode=checksum_mode,
+                test_author_role=test_author_role,
+                approver_role=approver_role,
+                test_author_password=test_author_password,
+                approver_password=approver_password,
+                dual_verification_confirmed=dual_verification_confirmed,
+                min_distinct_hypotheses=min_distinct_hypotheses,
+                rule_valid_until_utc=rule_valid_until_utc,
+                max_norm_drift=max_norm_drift,
+                min_dissipativity_floor=min_dissipativity_floor,
+                observed_norm_drift=observed_norm_drift,
+                observed_dissipativity_ratio=observed_dissipativity_ratio,
+                bg_eval=bg_eval,
+                drift_eval=drift_eval,
+            )
+            st.session_state.compiled_rule_snapshot = compile_rule_snapshot(cfg)
             st.session_state.custom_test_cases = []
 
     # -----------------------------------------------------------------
@@ -1235,6 +1303,42 @@ with tab3:
     with st.container(border=True):
         st.markdown("### C. Rule Summary & Canonical Definition (Side by Side)")
         snap = st.session_state.compiled_rule_snapshot
+        if snap is not None and signoff_valid and (not override_requested or bg_eval["permitted"]):
+            live_cfg = build_current_rule_config_from_ui(
+                selected_mode=selected_mode,
+                preset=preset,
+                subject_id=subject_id,
+                rule_id=rule_id,
+                rule_version=rule_version,
+                unit=unit,
+                max_single_amount=max_single_amount,
+                max_daily_amount=max_daily_amount,
+                max_daily_count=max_daily_count,
+                scope_mode=scope_mode,
+                window_mode=window_mode,
+                window_carryover_policy=window_carryover_policy,
+                effective_from_utc=effective_from_utc,
+                cutoff_eval_event=cutoff_eval_event,
+                checksum_mode=checksum_mode,
+                test_author_role=test_author_role,
+                approver_role=approver_role,
+                test_author_password=test_author_password,
+                approver_password=approver_password,
+                dual_verification_confirmed=dual_verification_confirmed,
+                min_distinct_hypotheses=min_distinct_hypotheses,
+                rule_valid_until_utc=rule_valid_until_utc,
+                max_norm_drift=max_norm_drift,
+                min_dissipativity_floor=min_dissipativity_floor,
+                observed_norm_drift=observed_norm_drift,
+                observed_dissipativity_ratio=observed_dissipativity_ratio,
+                bg_eval=bg_eval,
+                drift_eval=drift_eval,
+            )
+            live_pkg = build_machine_rule_package(live_cfg)
+            if live_pkg["bound_policy_hash"] != snap.get("compiled_from_hash"):
+                snap = compile_rule_snapshot(live_cfg)
+                st.session_state.compiled_rule_snapshot = snap
+
         if snap is None:
             st.info(
                 "Select a mode in Section A, configure your rule and sign-off in Section B, and click "
