@@ -386,10 +386,11 @@ tab1, tab2, tab3 = st.tabs(
 # =====================================================================
 with tab1:
     st.subheader("What This Proof-of-Concept Proves")
+    chain_valid, _ = engine.ledger.verify_chain(engine.ledger.records)
     c1, c2, c3 = st.columns(3)
     c1.metric("Deterministic Boundary Vectors", "18 / 18")
     c2.metric("Shadow Simulation Status", "PASS" if os.path.exists("shadow_48h_report.json") else "READY")
-    c3.metric("Ledger Chain Integrity", "VERIFIED" if engine.ledger.verify_chain() else "BROKEN")
+    c3.metric("Ledger Chain Integrity", "VERIFIED" if chain_valid else "BROKEN")
 
     st.markdown(
         """
