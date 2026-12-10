@@ -545,7 +545,7 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
         },
         {
             "test_id": f"{subj}-TEST-06",
-            "label": "Fail: Simultaneous single & count breach",
+            "label": "Fail: Simultaneous single, daily & count breach",
             "amount": round(over_single + 250.00, 2),
             "unit": unit,
             "prior_daily_amount": round(daily_cap * 0.8, 2),
@@ -555,7 +555,7 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
             "queued_at_utc": cfg["effective_from_utc"],
             "executed_at_utc": cfg["effective_from_utc"],
             "expected_outcome": "REFUSE",
-            "expected_reasons": ["SINGLE_LIMIT_CAP", "DAILY_COUNT_CAP"],
+            "expected_reasons": ["SINGLE_LIMIT_CAP", "DAILY_AMOUNT_CAP", "DAILY_COUNT_CAP"],
         },
         {
             "test_id": f"{subj}-TEST-07",
