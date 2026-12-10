@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
 
@@ -567,6 +568,17 @@ def generate_deterministic_uat_cases(cfg: Dict[str, Any], package: Dict[str, Any
     return cases
 
 
+def create_new_handoff_pack() -> Dict[str, Any]:
+    now_utc = datetime.now(timezone.utc)
+    suffix = uuid.uuid4().hex[:6].upper()
+    return {
+        "pack_id": f"PACK-{now_utc.strftime('%Y%m%d-%H%M%S')}-{suffix}",
+        "created_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "target_engine": "NC25OL v01.13.01 (pilot profile 0.2.0)",
+        "rules": [],
+    }
+
+
 def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
     """Builds a clean Markdown handoff document for Max / GitHub PRs."""
     lines = [
@@ -626,12 +638,10 @@ if "custom_uat_vectors" not in st.session_state:
     st.session_state.custom_uat_vectors = []
 
 if "handoff_pack" not in st.session_state:
-    st.session_state.handoff_pack = {
-        "pack_id": f"PACK-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}",
-        "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "target_engine": "NC25OL v01.13.01 (pilot profile 0.2.0)",
-        "rules": [],
-    }
+    st.session_state.handoff_pack = create_new_handoff_pack()
+
+if "pack_reset_notice" not in st.session_state:
+    st.session_state.pack_reset_notice = None
 
 engine = st.session_state.engine
 
@@ -1281,6 +1291,7 @@ with tab3:
                             st.session_state.handoff_pack["rules"][existing_idx] = pack_entry
                         else:
                             st.session_state.handoff_pack["rules"].append(pack_entry)
+                        st.session_state.pack_reset_notice = None
                         st.success(
                             f"Saved `{snap['config']['account_id']} / {snap['config']['rule_id']} "
                             f"({snap['config']['rule_version']})` with {len(all_vectors)} UAT vectors into "
@@ -1289,12 +1300,12 @@ with tab3:
 
             with col_new:
                 if st.button("Start New Export Document", use_container_width=True):
-                    st.session_state.handoff_pack = {
-                        "pack_id": f"PACK-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}",
-                        "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                        "target_engine": "NC25OL v01.13.01 (pilot profile 0.2.0)",
-                        "rules": [],
-                    }
+                    new_pack = create_new_handoff_pack()
+                    st.session_state.handoff_pack = new_pack
+                    st.session_state.custom_uat_vectors = []
+                    st.session_state.pack_reset_notice = (
+                        f"Started new export pack `{new_pack['pack_id']}`."
+                    )
                     st.rerun()
 
     # -----------------------------------------------------------------
@@ -1303,6 +1314,8 @@ with tab3:
     with st.container(border=True):
         pack = st.session_state.handoff_pack
         st.markdown(f"### Recorded Export Pack (`{pack['pack_id']}`)")
+        if st.session_state.pack_reset_notice:
+            st.info(st.session_state.pack_reset_notice)
         if not pack["rules"]:
             st.caption("No rules saved into this export pack yet. Save one or more rules above to build your handoff file.")
         else:
