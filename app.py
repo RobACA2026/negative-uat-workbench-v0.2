@@ -1220,10 +1220,11 @@ with tab3:
 
             with right_col:
                 st.markdown("**Canonical Rule Definition (`machine_rule` JSON)**")
-                st.code(
-                    json.dumps(snap["machine_rule_package"], indent=2),
-                    language="json",
-                )
+                with st.expander("Expand Canonical Rule Definition (JSON)", expanded=False):
+                    st.code(
+                        json.dumps(snap["machine_rule_package"], indent=2),
+                        language="json",
+                    )
 
     # -----------------------------------------------------------------
     # SECTION D: UNIFORM TEST CASES, GENERATED TEST CODE & PACK EXPORT
@@ -1370,7 +1371,8 @@ with tab3:
             st.dataframe(pd.DataFrame(table_rows), use_container_width=True)
 
             st.markdown("#### 3. Generated Test Code (Python)")
-            st.code(generated_code, language="python")
+            with st.expander("Expand Generated Test Code (Python)", expanded=False):
+                st.code(generated_code, language="python")
             st.download_button(
                 label="Download Generated Test Script (.py)",
                 data=generated_code,
