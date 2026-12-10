@@ -29,10 +29,10 @@ ROLE_OPTIONS = [
 ]
 
 ROLE_PASSWORDS: Dict[str, str] = {
-    "Risk Manager 1": "password",
-    "Risk Manager 2": "password",
-    "Project Manager 1": "password",
-    "Project Manager 2": "password",
+    "Elena Vance (Risk)": "password",
+    "Marcus Sterling (Risk)": "password",
+    "Clara Thorne (PM)": "password",
+    "Julian Mercer (PM)": "password",
 }
 
 # =====================================================================
