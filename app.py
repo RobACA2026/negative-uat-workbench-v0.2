@@ -22,10 +22,10 @@ st.set_page_config(
 )
 
 ROLE_OPTIONS = [
-    "Risk Manager 1",
-    "Risk Manager 2",
-    "Project Manager 1",
-    "Project Manager 2",
+    "Elena Vance (Risk)",
+    "Marcus Sterling (Risk)",
+    "Clara Thorne (PM)",
+    "Julian Mercer (PM)",
 ]
 
 ROLE_PASSWORDS: Dict[str, str] = {
@@ -366,10 +366,17 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
 
 
 def build_machine_rule_package(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Builds a system-agnostic canonical JSON rule package and SHA-256 digest."""
+    """Builds a canonical JSON rule package aligned with the earlier Max / NC2.5 schema."""
+    is_domestic_only = cfg["scope_mode"] == "DOMESTIC_ONLY"
+    corridor_scope = "NATIONAL_ONLY" if is_domestic_only else "INTERNATIONAL_ALLOWED"
+    author_id = cfg["test_author_role"]
+    approver_id = cfg["approver_role"]
+    dual_ok = bool(cfg["dual_verification_confirmed"])
+
     machine_rule = {
         "stage_origin": "POLICY_RULE_COMPILER",
-        "subject_id": cfg["subject_id"],
+        "target_profile": "NC25OL v01.13.01 (pilot profile 0.2.0)",
+        "account_id": cfg["subject_id"],
         "rule_id": cfg["rule_id"],
         "rule_version": cfg["rule_version"],
         "rule_type": "THRESHOLD_AND_BOUNDARY_RULE",
@@ -377,21 +384,23 @@ def build_machine_rule_package(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "max_single_event_limit": round(float(cfg["max_single_amount"]), 2),
         "max_daily_cumulative_limit": round(float(cfg["max_daily_amount"]), 2),
         "max_daily_events": int(cfg["max_daily_count"]),
-        "scope_mode": cfg["scope_mode"],
-        "domestic_only": cfg["scope_mode"] == "DOMESTIC_ONLY",
+        "corridor_scope": corridor_scope,
+        "national_transfers_only": is_domestic_only,
         "window_mode": cfg["window_mode"],
         "window_carryover_policy": cfg["window_carryover_policy"],
         "effective_from_utc": cfg["effective_from_utc"],
         "cutoff_evaluation_event": cfg["cutoff_eval_event"],
-        "identifier_checksum_policy": cfg["checksum_mode"],
+        "iban_mod97_policy": cfg["checksum_mode"],
         "multi_breach_reporting": "LIST_ALL_BREACHED_REASONS",
         "governance_controls": {
-            "dual_verification_confirmed": bool(cfg["dual_verification_confirmed"]),
-            "test_author_id": cfg["test_author_role"],
-            "approver_id": cfg["approver_role"],
+            "dual_verification_required": True,
+            "dual_verification_confirmed": dual_ok,
+            "cert1_author_id": author_id,
+            "cert2_author_id": author_id,
+            "approver_id": approver_id,
             "test_author_authenticated": bool(cfg["test_author_authenticated"]),
             "approver_authenticated": bool(cfg["approver_authenticated"]),
-            "distinct_roles_verified": cfg["test_author_role"] != cfg["approver_role"],
+            "maker_checker_distinct": author_id != approver_id,
         },
         "drift_tripwires": {
             "valid_until_utc": cfg["rule_valid_until_utc"],
@@ -427,13 +436,19 @@ def evaluate_rule_input(rule: Dict[str, Any], test_input: Dict[str, Any]) -> Dic
     if (prior_cnt + 1) > int(rule["max_daily_events"]):
         reasons.append("DAILY_COUNT_CAP")
 
-    if rule.get("scope_mode") == "DOMESTIC_ONLY" and transfer_scope != "DOMESTIC":
+    is_domestic = (
+        rule.get("corridor_scope") == "NATIONAL_ONLY"
+        or rule.get("national_transfers_only") is True
+        or rule.get("scope_mode") == "DOMESTIC_ONLY"
+    )
+    if is_domestic and transfer_scope != "DOMESTIC":
         reasons.append("INTERNATIONAL_TRANSFER_RESTRICTED")
 
     id_valid, _ = validate_iban_mod97(identifier)
     trace_warning = False
+    checksum_pol = rule.get("iban_mod97_policy") or rule.get("identifier_checksum_policy")
     if not id_valid:
-        if rule.get("identifier_checksum_policy") == "ENFORCE_REFUSAL":
+        if checksum_pol == "ENFORCE_REFUSAL":
             reasons.append("INVALID_IBAN_MOD97")
         else:
             trace_warning = True
@@ -1566,7 +1581,9 @@ with tab3:
                                 "override_window": snap["config"]["override_window"],
                                 "drift_tripwire": snap["config"]["drift_tripwire"],
                             },
+                            "target_framing": "NC25OL v01.13.01 (pilot profile 0.2.0)",
                             "test_cases": all_vectors,
+                            "negative_uat_vectors": all_vectors,
                             "generated_test_code": generated_code,
                         }
                         existing_idx = next(
@@ -1624,7 +1641,7 @@ with tab3:
                         "Rule ID": mr["rule_id"],
                         "Version": mr["rule_version"],
                         "Mode": r.get("rule_mode", mr["rule_id"]),
-                        "Scope": mr["scope_mode"],
+                        "Scope": mr.get("corridor_scope", mr.get("scope_mode", "")),
                         "RFC 8785 SHA-256": r["machine_rule_package"]["rfc8785_payload_sha256"][:16] + "...",
                         "Test Cases": len(r["test_cases"]),
                     }
