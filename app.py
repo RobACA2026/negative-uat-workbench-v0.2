@@ -66,8 +66,8 @@ def parse_iso_utc(ts: str) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def validate_identifier_mod97(identifier: str) -> Tuple[bool, str]:
-    """Deterministic ISO 13616 / mod-97 checksum check for account or routing identifiers."""
+def validate_iban_mod97(iban: str) -> Tuple[bool, str]:
+    """Deterministic ISO 13616 / mod-97 IBAN checksum check."""
     cleaned = "".join(identifier.split()).upper()
     if len(cleaned) < 15 or len(cleaned) > 34:
         return False, "Length must be 15-34 alphanumeric characters"
@@ -329,9 +329,9 @@ def evaluate_drift_tripwire(
 def build_human_rule_text(cfg: Dict[str, Any]) -> str:
     """Deterministically renders a readable policy summary from rule parameters."""
     scope_text = (
-        "domestic / internal scope only (cross-scope routes blocked)"
+        "domestic transfers only (international transfers blocked)"
         if cfg["scope_mode"] == "INTERNAL_ONLY"
-        else "both domestic / internal and cross-scope routes"
+        else "both domestic and international transfers"
     )
     window_desc = (
         "a UTC calendar day window resetting at 00:00:00 UTC"
@@ -344,9 +344,9 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
         else "Existing window counters carry forward across rule updates (CARRY_FORWARD)."
     )
     checksum_desc = (
-        "Identifier mod-97 checksum failures trigger a hard refusal."
+        "IBAN mod-97 checksum failures trigger a hard refusal."
         if cfg["checksum_mode"] == "ENFORCE_REFUSAL"
-        else "Identifier mod-97 checksum results are recorded in the trace without blocking."
+        else "IBAN mod-97 checksum results are recorded in the trace without blocking."
     )
     signoff_desc = (
         f"Dual-Verification Check confirmed (Test Author: {cfg['test_author_role']}, "
@@ -355,10 +355,10 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
 
     return (
         f"Policy Rule {cfg['rule_id']} (Version {cfg['rule_version']}) for Subject {cfg['subject_id']}: "
-        f"Allow {scope_text} in {cfg['unit']} up to a single event cap of "
+        f"Allow {scope_text} in {cfg['unit']} up to a single transfer cap of "
         f"{cfg['unit']} {cfg['max_single_amount']:,.2f}, a cumulative daily limit of "
         f"{cfg['unit']} {cfg['max_daily_amount']:,.2f}, and a maximum of "
-        f"{cfg['max_daily_count']} event(s) within {window_desc}. "
+        f"{cfg['max_daily_count']} transfer(s) within {window_desc}. "
         f"Effective timestamp: {cfg['effective_from_utc']} (evaluated at {cfg['cutoff_eval_event']}). "
         f"Valid until: {cfg['rule_valid_until_utc']}. "
         f"{carryover_desc} {checksum_desc} {signoff_desc}"
@@ -378,7 +378,7 @@ def build_machine_rule_package(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "max_daily_cumulative_limit": round(float(cfg["max_daily_amount"]), 2),
         "max_daily_events": int(cfg["max_daily_count"]),
         "scope_mode": cfg["scope_mode"],
-        "internal_scope_only": cfg["scope_mode"] == "INTERNAL_ONLY",
+        "domestic_only": cfg["scope_mode"] == "DOMESTIC_ONLY",
         "window_mode": cfg["window_mode"],
         "window_carryover_policy": cfg["window_carryover_policy"],
         "effective_from_utc": cfg["effective_from_utc"],
@@ -418,7 +418,7 @@ def evaluate_rule_input(rule: Dict[str, Any], test_input: Dict[str, Any]) -> Dic
     prior_amt = float(test_input.get("prior_daily_amount", 0.0))
     prior_cnt = int(test_input.get("prior_daily_count", 0))
     identifier = str(test_input.get("target_identifier", "")).strip().upper()
-    route_scope = str(test_input.get("route_scope", "INTERNAL")).strip().upper()
+    transfer_scope = str(test_input.get("transfer_scope", test_input.get("route_scope", "DOMESTIC"))).strip().upper()
 
     if amount > float(rule["max_single_event_limit"]):
         reasons.append("SINGLE_LIMIT_CAP")
@@ -427,14 +427,14 @@ def evaluate_rule_input(rule: Dict[str, Any], test_input: Dict[str, Any]) -> Dic
     if (prior_cnt + 1) > int(rule["max_daily_events"]):
         reasons.append("DAILY_COUNT_CAP")
 
-    if rule.get("scope_mode") == "INTERNAL_ONLY" and route_scope != "INTERNAL":
-        reasons.append("SCOPE_RESTRICTED")
+    if rule.get("scope_mode") == "DOMESTIC_ONLY" and transfer_scope != "DOMESTIC":
+        reasons.append("INTERNATIONAL_TRANSFER_RESTRICTED")
 
-    id_valid, _ = validate_identifier_mod97(identifier)
+    id_valid, _ = validate_iban_mod97(identifier)
     trace_warning = False
     if not id_valid:
         if rule.get("identifier_checksum_policy") == "ENFORCE_REFUSAL":
-            reasons.append("INVALID_IDENTIFIER_MOD97")
+            reasons.append("INVALID_IBAN_MOD97")
         else:
             trace_warning = True
 
@@ -446,7 +446,7 @@ def evaluate_rule_input(rule: Dict[str, Any], test_input: Dict[str, Any]) -> Dic
     if trace_warning:
         return {
             "actual_result": "PERMIT_WITH_TRACE_WARNING",
-            "actual_reasons": ["TRACE_LOG_IDENTIFIER_MOD97_FAIL"],
+            "actual_reasons": ["TRACE_LOG_IBAN_MOD97_FAIL"],
         }
     return {
         "actual_result": "PERMIT",
@@ -480,7 +480,7 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
             "unit": unit,
             "prior_daily_amount": 0.00,
             "prior_daily_count": 0,
-            "route_scope": "INTERNAL",
+            "transfer_scope": "DOMESTIC",
             "target_identifier": valid_id,
             "queued_at_utc": cfg["effective_from_utc"],
             "executed_at_utc": cfg["effective_from_utc"],
@@ -494,7 +494,7 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
             "unit": unit,
             "prior_daily_amount": 0.00,
             "prior_daily_count": 0,
-            "route_scope": "INTERNAL",
+            "transfer_scope": "DOMESTIC",
             "target_identifier": valid_id,
             "queued_at_utc": cfg["effective_from_utc"],
             "executed_at_utc": cfg["effective_from_utc"],
@@ -503,12 +503,12 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
         },
         {
             "test_id": f"{subj}-TEST-03",
-            "label": "Fail: Exceeds single event cap",
+            "label": "Fail: Exceeds single transfer cap",
             "amount": over_single,
             "unit": unit,
             "prior_daily_amount": 0.00,
             "prior_daily_count": 0,
-            "route_scope": "INTERNAL",
+            "transfer_scope": "DOMESTIC",
             "target_identifier": valid_id,
             "queued_at_utc": cfg["effective_from_utc"],
             "executed_at_utc": cfg["effective_from_utc"],
@@ -522,7 +522,7 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
             "unit": unit,
             "prior_daily_amount": round(daily_cap, 2),
             "prior_daily_count": max(1, daily_cnt - 1),
-            "route_scope": "INTERNAL",
+            "transfer_scope": "DOMESTIC",
             "target_identifier": valid_id,
             "queued_at_utc": cfg["effective_from_utc"],
             "executed_at_utc": cfg["effective_from_utc"],
@@ -531,12 +531,12 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
         },
         {
             "test_id": f"{subj}-TEST-05",
-            "label": "Fail: Exceeds daily event count cap",
+            "label": "Fail: Exceeds daily transfer count cap",
             "amount": round(min(10.00, single_cap, daily_cap), 2),
             "unit": unit,
             "prior_daily_amount": round(min(10.00 * daily_cnt, daily_cap * 0.5), 2),
             "prior_daily_count": daily_cnt,
-            "route_scope": "INTERNAL",
+            "transfer_scope": "DOMESTIC",
             "target_identifier": valid_id,
             "queued_at_utc": cfg["effective_from_utc"],
             "executed_at_utc": cfg["effective_from_utc"],
@@ -550,7 +550,7 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
             "unit": unit,
             "prior_daily_amount": round(daily_cap * 0.8, 2),
             "prior_daily_count": daily_cnt,
-            "route_scope": "INTERNAL",
+            "transfer_scope": "DOMESTIC",
             "target_identifier": valid_id,
             "queued_at_utc": cfg["effective_from_utc"],
             "executed_at_utc": cfg["effective_from_utc"],
@@ -559,26 +559,26 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
         },
         {
             "test_id": f"{subj}-TEST-07",
-            "label": "Scope check: Cross-scope route",
+            "label": "Scope check: International transfer",
             "amount": within_single,
             "unit": unit,
             "prior_daily_amount": 0.00,
             "prior_daily_count": 0,
-            "route_scope": "EXTERNAL",
+            "transfer_scope": "INTERNATIONAL",
             "target_identifier": valid_id,
             "queued_at_utc": cfg["effective_from_utc"],
             "executed_at_utc": cfg["effective_from_utc"],
-            "expected_outcome": "REFUSE" if cfg["scope_mode"] == "INTERNAL_ONLY" else "PERMIT",
-            "expected_reasons": ["SCOPE_RESTRICTED"] if cfg["scope_mode"] == "INTERNAL_ONLY" else [],
+            "expected_outcome": "REFUSE" if cfg["scope_mode"] == "DOMESTIC_ONLY" else "PERMIT",
+            "expected_reasons": ["INTERNATIONAL_TRANSFER_RESTRICTED"] if cfg["scope_mode"] == "DOMESTIC_ONLY" else [],
         },
         {
             "test_id": f"{subj}-TEST-08",
-            "label": "Checksum check: Invalid identifier",
+            "label": "Checksum check: Invalid IBAN",
             "amount": within_single,
             "unit": unit,
             "prior_daily_amount": 0.00,
             "prior_daily_count": 0,
-            "route_scope": "INTERNAL",
+            "transfer_scope": "DOMESTIC",
             "target_identifier": bad_id,
             "queued_at_utc": cfg["effective_from_utc"],
             "executed_at_utc": cfg["effective_from_utc"],
@@ -586,9 +586,9 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
                 "REFUSE" if cfg["checksum_mode"] == "ENFORCE_REFUSAL" else "PERMIT_WITH_TRACE_WARNING"
             ),
             "expected_reasons": (
-                ["INVALID_IDENTIFIER_MOD97"]
+                ["INVALID_IBAN_MOD97"]
                 if cfg["checksum_mode"] == "ENFORCE_REFUSAL"
-                else ["TRACE_LOG_IDENTIFIER_MOD97_FAIL"]
+                else ["TRACE_LOG_IBAN_MOD97_FAIL"]
             ),
         },
     ]
@@ -649,7 +649,7 @@ def render_uniform_test_code(cfg: Dict[str, Any], vectors: List[Dict[str, Any]])
         "",
         f"TEST_CASES = {vectors_literal}",
         "",
-        "def check_identifier_mod97(identifier: str) -> bool:",
+        "def check_iban_mod97(identifier: str) -> bool:",
         '    cleaned = "".join(str(identifier or "").split()).upper()',
         "    if len(cleaned) < 15 or len(cleaned) > 34:",
         "        return False",
@@ -665,7 +665,7 @@ def render_uniform_test_code(cfg: Dict[str, Any], vectors: List[Dict[str, Any]])
         '    amount = float(case.get("amount", 0.0))',
         '    prior_amt = float(case.get("prior_daily_amount", 0.0))',
         '    prior_cnt = int(case.get("prior_daily_count", 0))',
-        '    route_scope = str(case.get("route_scope", "INTERNAL")).strip().upper()',
+        '    transfer_scope = str(case.get("transfer_scope", case.get("route_scope", "DOMESTIC"))).strip().upper()',
         '    identifier = str(case.get("target_identifier", "")).strip().upper()',
         "",
         '    if amount > float(rule["max_single_event_limit"]):',
@@ -674,20 +674,20 @@ def render_uniform_test_code(cfg: Dict[str, Any], vectors: List[Dict[str, Any]])
         '        reasons.append("DAILY_AMOUNT_CAP")',
         '    if (prior_cnt + 1) > int(rule["max_daily_events"]):',
         '        reasons.append("DAILY_COUNT_CAP")',
-        '    if rule.get("scope_mode") == "INTERNAL_ONLY" and route_scope != "INTERNAL":',
-        '        reasons.append("SCOPE_RESTRICTED")',
+        '    if rule.get("scope_mode") == "DOMESTIC_ONLY" and transfer_scope != "DOMESTIC":',
+        '        reasons.append("INTERNATIONAL_TRANSFER_RESTRICTED")',
         "",
         "    trace_warning = False",
-        "    if not check_identifier_mod97(identifier):",
+        "    if not check_iban_mod97(identifier):",
         '        if rule.get("identifier_checksum_policy") == "ENFORCE_REFUSAL":',
-        '            reasons.append("INVALID_IDENTIFIER_MOD97")',
+        '            reasons.append("INVALID_IBAN_MOD97")',
         "        else:",
         "            trace_warning = True",
         "",
         "    if reasons:",
         '        return "REFUSE", reasons',
         "    if trace_warning:",
-        '        return "PERMIT_WITH_TRACE_WARNING", ["TRACE_LOG_IDENTIFIER_MOD97_FAIL"]',
+        '        return "PERMIT_WITH_TRACE_WARNING", ["TRACE_LOG_IBAN_MOD97_FAIL"]',
         '    return "PERMIT", []',
         "",
         "def run_all_tests() -> None:",
@@ -922,7 +922,7 @@ with tab3:
                 "max_single_amount": 10000.0,
                 "max_daily_amount": 25000.0,
                 "max_daily_count": 3,
-                "scope_mode": "INTERNAL_ONLY",
+                "scope_mode": "DOMESTIC_ONLY",
                 "window_mode": "UTC_CALENDAR_DAY",
                 "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY",
                 "cutoff_eval_event": "EXECUTION_COMMIT_UTC",
@@ -938,7 +938,7 @@ with tab3:
                 "max_single_amount": 5000.0,
                 "max_daily_amount": 12000.0,
                 "max_daily_count": 2,
-                "scope_mode": "INTERNAL_ONLY",
+                "scope_mode": "DOMESTIC_ONLY",
                 "window_mode": "UTC_CALENDAR_DAY",
                 "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY",
                 "cutoff_eval_event": "EXECUTION_COMMIT_UTC",
@@ -973,7 +973,7 @@ with tab3:
 
         r2c1, r2c2, r2c3, r2c4 = st.columns(4)
         max_single_amount = r2c1.number_input(
-            f"Single Event Cap ({unit})",
+            f"Single Transfer Cap ({unit})",
             min_value=0.01,
             max_value=100000000.0,
             value=float(preset["max_single_amount"]),
@@ -989,7 +989,7 @@ with tab3:
             key="b_max_daily_amt",
         )
         max_daily_count = r2c3.number_input(
-            "Max Daily Events (Count)",
+            "Max Daily Transfers (Count)",
             min_value=1,
             max_value=1000,
             value=int(preset["max_daily_count"]),
@@ -997,9 +997,9 @@ with tab3:
             key="b_max_daily_cnt",
         )
         scope_mode = r2c4.selectbox(
-            "Route / Scope Policy",
-            options=["INTERNAL_ONLY", "CROSS_SCOPE_ALLOWED"],
-            index=0 if preset["scope_mode"] == "INTERNAL_ONLY" else 1,
+            "Transfer Scope Policy",
+            options=["DOMESTIC_ONLY", "INTERNATIONAL_ALLOWED"],
+            index=0 if preset["scope_mode"] == "DOMESTIC_ONLY" else 1,
             key="b_corridor_scope",
         )
 
@@ -1039,13 +1039,13 @@ with tab3:
         if window_carryover_policy == "BOUNDARY_EFFECTIVE_ONLY" and window_mode == "ROLLING_24H":
             st.warning(
                 "Boundary Note: `BOUNDARY_EFFECTIVE_ONLY` paired with `ROLLING_24H` requires a full 24-hour "
-                "zero-event cooldown before a new rule version takes effect."
+                "zero-transfer cooldown before a new rule version takes effect."
             )
 
         st.markdown("**Identifier Checksum & Role Sign-Off Controls**")
         r4c1, r4c2, r4c3, r4c4 = st.columns(4)
         checksum_mode = r4c1.selectbox(
-            "Identifier Mod-97 Handling",
+            "IBAN Mod-97 Handling",
             options=["LOG_ONLY", "ENFORCE_REFUSAL"],
             index=0 if preset["checksum_mode"] == "LOG_ONLY" else 1,
             key="b_iban_mode",
@@ -1326,7 +1326,7 @@ with tab3:
                     step=1,
                 )
                 custom_identifier = u7.text_input(
-                    "Target Identifier",
+                    "Target IBAN",
                     value="GB71HBUK40127612345678",
                 )
                 custom_expected = u8.selectbox(
@@ -1350,7 +1350,7 @@ with tab3:
 
                 add_vec_submitted = st.form_submit_button("Add Test Case")
                 if add_vec_submitted:
-                    id_ok, id_msg = validate_identifier_mod97(custom_identifier)
+                    id_ok, id_msg = validate_iban_mod97(custom_identifier)
                     reasons_list = [
                         r.strip() for r in custom_reasons_raw.split(",") if r.strip()
                     ]
