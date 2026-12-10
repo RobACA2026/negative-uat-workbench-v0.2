@@ -68,7 +68,7 @@ def parse_iso_utc(ts: str) -> datetime | None:
 
 def validate_iban_mod97(iban: str) -> Tuple[bool, str]:
     """Deterministic ISO 13616 / mod-97 IBAN checksum check."""
-    cleaned = "".join(identifier.split()).upper()
+    cleaned = "".join(str(iban or "").split()).upper()
     if len(cleaned) < 15 or len(cleaned) > 34:
         return False, "Length must be 15-34 alphanumeric characters"
     if not cleaned[:2].isalpha() or not cleaned[2:4].isdigit():
