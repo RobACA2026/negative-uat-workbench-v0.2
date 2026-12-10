@@ -1,0 +1,25 @@
+{
+  "institution_profile": {
+    "institution_name": "{{PLUG_INSTITUTION_NAME_HERE}}",
+    "approved_by": "{{PLUG_RISK_COMMITTEE_HERE}}",
+    "framework_version": "Mirror-Bridge-NC2.5-v2.1"
+  },
+  "human_authority_rules": {
+    "enforce_originator_authorizer_split": true
+  },
+  "hard_risk_boundaries": {
+    "max_single_facility_usd": 500000.0,
+    "daily_cumulative_credit_cap_usd": 4500000.0,
+    "min_liquidity_coverage_ratio": 1.15,
+    "max_authority_window_minutes": 480
+  },
+  "advisory_soft_thresholds": {
+    "baseline_rademacher_complexity": 0.42,
+    "advisory_drift_tolerance": 0.05,
+    "acceptable_drawdown_risk_tolerance_usd": 100000.0
+  },
+  "target_workflow": {
+    "domain": "commercial_credit_line_adjustment",
+    "ledger_endpoint": "sandbox://core-banking/credit-facility/v1"
+  }
+}

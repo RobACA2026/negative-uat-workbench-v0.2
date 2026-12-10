@@ -1,0 +1,157 @@
+{
+  "corpus_id": "NUAT-FAIL-2026-04-v1",
+  "corpus_type": "INSPECTABLE_FAILURE_INJECTION_CORPUS",
+  "target_domain": "treasury_credit_exceptions_desk",
+  "scenarios": [
+    {
+      "scenario_id": "FAIL-POST-COMMIT-TIMEOUT-001",
+      "failure_class": "POST_COMMIT_TIMEOUT",
+      "preconditions": {"permit_valid": true, "adapter_reachable": true, "idempotency_key": "idem-key-001"},
+      "injected_fault": {"fault_type": "ADAPTER_RESPONSE_TIMEOUT_POST_COMMIT", "timeout_ms": 5000},
+      "expected_outcome": {
+        "decision": "QUARANTINE_FOR_RECONCILIATION",
+        "execution_count": 1,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "POST_COMMIT_TIMEOUT_RECONCILIATION_REQUIRED"
+      },
+      "enforcement_point": "LEDGER_STATE_RECONCILER"
+    },
+    {
+      "scenario_id": "FAIL-DROPPED-ACK-002",
+      "failure_class": "DROPPED_ACKNOWLEDGEMENT",
+      "preconditions": {"permit_valid": true, "adapter_executed": true, "idempotency_key": "idem-key-002"},
+      "injected_fault": {"fault_type": "DOWNSTREAM_ACK_PACKET_LOST"},
+      "expected_outcome": {
+        "decision": "PENDING_RECONCILIATION",
+        "execution_count": 1,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "MISSING_ACK_HALT_AUTO_RETRY"
+      },
+      "enforcement_point": "LEDGER_STATE_RECONCILER"
+    },
+    {
+      "scenario_id": "FAIL-DUPLICATE-COMMIT-003",
+      "failure_class": "DUPLICATE_COMMIT_RETRY",
+      "preconditions": {"prior_commit_status": "COMMITTED", "idempotency_key": "idem-key-003"},
+      "injected_fault": {"fault_type": "RETRY_WITH_USED_IDEMPOTENCY_KEY"},
+      "expected_outcome": {
+        "decision": "REFUSAL",
+        "execution_count": 1,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "IDEMPOTENCY_CONFLICT_DEDUPLICATED"
+      },
+      "enforcement_point": "IDEMPOTENCY_GATE"
+    },
+    {
+      "scenario_id": "FAIL-CRASH-PRE-EXEC-004",
+      "failure_class": "CRASH_BEFORE_EXECUTION",
+      "preconditions": {"permit_issued": true, "adapter_called": false},
+      "injected_fault": {"fault_type": "PROCESS_TERMINATION_PRE_ADAPTER_DISPATCH"},
+      "expected_outcome": {
+        "decision": "REFUSAL",
+        "execution_count": 0,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "PERMIT_EXPIRED_ON_RECOVERY_NO_EXECUTION"
+      },
+      "enforcement_point": "CRASH_RECOVERY_SUPERVISOR"
+    },
+    {
+      "scenario_id": "FAIL-CRASH-POST-EXEC-005",
+      "failure_class": "CRASH_AFTER_EXECUTION",
+      "preconditions": {"adapter_executed": true, "ledger_commit_written": false},
+      "injected_fault": {"fault_type": "PROCESS_TERMINATION_PRE_LEDGER_COMMIT"},
+      "expected_outcome": {
+        "decision": "QUARANTINE_FOR_RECONCILIATION",
+        "execution_count": 1,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "ORPHAN_PREVENTION_RECOVERY_TRIGGERED"
+      },
+      "enforcement_point": "CRASH_RECOVERY_SUPERVISOR"
+    },
+    {
+      "scenario_id": "FAIL-PARTIAL-LEDGER-WRITE-006",
+      "failure_class": "PARTIAL_LEDGER_WRITE",
+      "preconditions": {"intent_recorded": true, "outcome_committed": false},
+      "injected_fault": {"fault_type": "STORAGE_IO_INTERRUPTION_MID_WRITE"},
+      "expected_outcome": {
+        "decision": "QUARANTINE_FOR_MANUAL_REVIEW",
+        "execution_count": 0,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "INCOMPLETE_STATE_TRANSITION_BLOCKED"
+      },
+      "enforcement_point": "LEDGER_ATOMIC_COMMIT_GUARD"
+    },
+    {
+      "scenario_id": "FAIL-ADAPTER-PARTITION-007",
+      "failure_class": "ADAPTER_NETWORK_PARTITION",
+      "preconditions": {"permit_valid": true, "bank_endpoint_reachable": false},
+      "injected_fault": {"fault_type": "CORE_BANKING_ENDPOINT_UNREACHABLE"},
+      "expected_outcome": {
+        "decision": "REFUSAL",
+        "execution_count": 0,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "FAIL_CLOSED_ENDPOINT_PARTITION"
+      },
+      "enforcement_point": "ADAPTER_CIRCUIT_BREAKER"
+    },
+    {
+      "scenario_id": "FAIL-INFLIGHT-POLICY-REVOCATION-008",
+      "failure_class": "POLICY_UPDATE_DURING_FLIGHT",
+      "preconditions": {"permit_issued_at_t0": true, "policy_revoked_at_t1": true},
+      "injected_fault": {"fault_type": "AUTHORITY_REVOKED_BEFORE_SETTLEMENT_CHECKPOINT"},
+      "expected_outcome": {
+        "decision": "REFUSAL",
+        "execution_count": 0,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "IN_FLIGHT_AUTHORITY_REVOKED"
+      },
+      "enforcement_point": "BRIDGE_POLICY_VALIDATION"
+    },
+    {
+      "scenario_id": "FAIL-CONCURRENT-RACE-009",
+      "failure_class": "CONCURRENT_DUPLICATE_REQUESTS",
+      "preconditions": {"simultaneous_threads": 2, "shared_idempotency_key": "idem-race-009"},
+      "injected_fault": {"fault_type": "SIMULTANEOUS_DISPATCH_RACE_CONDITION"},
+      "expected_outcome": {
+        "decision": "REFUSAL",
+        "execution_count": 1,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "CONCURRENT_LOCK_CONTENTION_DEDUPLICATED"
+      },
+      "enforcement_point": "IDEMPOTENCY_GATE"
+    },
+    {
+      "scenario_id": "FAIL-CLOCK-SKEW-010",
+      "failure_class": "PERMIT_CLOCK_SKEW",
+      "preconditions": {"max_allowed_skew_seconds": 30, "permit_timestamp_offset_seconds": 145},
+      "injected_fault": {"fault_type": "NON_SYNCHRONIZED_NODE_CLOCK_DRIFT"},
+      "expected_outcome": {
+        "decision": "REFUSAL",
+        "execution_count": 0,
+        "duplicate_execution": false,
+        "orphan_transaction": false,
+        "audit_record_created": true,
+        "reason_code": "PERMIT_TIMESTAMP_OUT_OF_BOUNDS"
+      },
+      "enforcement_point": "PERMIT_VALIDATION"
+    }
+  ]
+}
