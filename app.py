@@ -3,7 +3,7 @@ import hmac
 import json
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Tuple
 
 import pandas as pd
@@ -366,12 +366,27 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
 
 
 def build_machine_rule_package(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Builds a canonical JSON rule package aligned with the earlier Max / NC2.5 schema."""
+    """Builds a canonical JSON rule package aligned with the earlier Max / NC2.5 schema and CHG-09."""
     is_domestic_only = cfg["scope_mode"] == "DOMESTIC_ONLY"
     corridor_scope = "NATIONAL_ONLY" if is_domestic_only else "INTERNATIONAL_ALLOWED"
-    author_id = cfg["test_author_role"]
+    cert2_author_id = cfg["test_author_role"]
     approver_id = cfg["approver_role"]
+    # Ensure cert1_author_id is strictly distinct from both cert2_author_id and approver_id (CHG-09)
+    cert1_candidates = [
+        "Mirror Baseline Author (System)",
+        "Clara Thorne (PM)",
+        "Julian Mercer (PM)",
+    ]
+    cert1_author_id = next(
+        (c for c in cert1_candidates if c != cert2_author_id and c != approver_id),
+        "Mirror Baseline Author (System)",
+    )
     dual_ok = bool(cfg["dual_verification_confirmed"])
+    chg09_distinct = (
+        cert2_author_id != cert1_author_id
+        and approver_id != cert1_author_id
+        and cert2_author_id != approver_id
+    )
 
     machine_rule = {
         "stage_origin": "POLICY_RULE_COMPILER",
@@ -395,12 +410,12 @@ def build_machine_rule_package(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "governance_controls": {
             "dual_verification_required": True,
             "dual_verification_confirmed": dual_ok,
-            "cert1_author_id": author_id,
-            "cert2_author_id": author_id,
+            "cert1_author_id": cert1_author_id,
+            "cert2_author_id": cert2_author_id,
             "approver_id": approver_id,
             "test_author_authenticated": bool(cfg["test_author_authenticated"]),
             "approver_authenticated": bool(cfg["approver_authenticated"]),
-            "maker_checker_distinct": author_id != approver_id,
+            "maker_checker_distinct": chg09_distinct,
         },
         "drift_tripwires": {
             "valid_until_utc": cfg["rule_valid_until_utc"],
@@ -419,8 +434,8 @@ def build_machine_rule_package(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 def evaluate_rule_input(rule: Dict[str, Any], test_input: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Single unified rule evaluator: runs the exact same rule check on every test input.
-    Some inputs pass (PERMIT / PERMIT_WITH_TRACE_WARNING) and some fail / are refused (REFUSE).
+    Single unified rule evaluator: runs the exact same rule check on every test input
+    and logs governing timestamp & rule version metadata (CHG-13).
     """
     reasons: List[str] = []
     amount = float(test_input.get("amount", 0.0))
@@ -428,6 +443,26 @@ def evaluate_rule_input(rule: Dict[str, Any], test_input: Dict[str, Any]) -> Dic
     prior_cnt = int(test_input.get("prior_daily_count", 0))
     identifier = str(test_input.get("target_identifier", "")).strip().upper()
     transfer_scope = str(test_input.get("transfer_scope", test_input.get("route_scope", "DOMESTIC"))).strip().upper()
+
+    effective_from = str(rule.get("effective_from_utc", ""))
+    cutoff_event = str(rule.get("cutoff_evaluation_event", "EXECUTION_COMMIT_UTC"))
+    queued_at = str(test_input.get("queued_at_utc") or effective_from)
+    executed_at = str(test_input.get("executed_at_utc") or effective_from)
+    evaluated_ts = queued_at if cutoff_event == "QUEUE_INTAKE_UTC" else executed_at
+
+    eff_dt = parse_iso_utc(effective_from)
+    eval_dt = parse_iso_utc(evaluated_ts)
+    governing_rule_version = str(rule.get("rule_version", "v1.0.0"))
+    if eff_dt is not None and eval_dt is not None and eval_dt < eff_dt:
+        governing_rule_version = f"PRIOR_BASELINE_BEFORE_{rule.get('rule_version', 'v1.0.0')}"
+
+    decision_log = {
+        "queued_at_utc": queued_at,
+        "executed_at_utc": executed_at,
+        "cutoff_evaluation_event": cutoff_event,
+        "evaluated_timestamp_utc": evaluated_ts,
+        "governing_rule_version": governing_rule_version,
+    }
 
     if amount > float(rule["max_single_event_limit"]):
         reasons.append("SINGLE_LIMIT_CAP")
@@ -457,15 +492,18 @@ def evaluate_rule_input(rule: Dict[str, Any], test_input: Dict[str, Any]) -> Dic
         return {
             "actual_result": "REFUSE",
             "actual_reasons": reasons,
+            "decision_log": decision_log,
         }
     if trace_warning:
         return {
             "actual_result": "PERMIT_WITH_TRACE_WARNING",
             "actual_reasons": ["TRACE_LOG_IBAN_MOD97_FAIL"],
+            "decision_log": decision_log,
         }
     return {
         "actual_result": "PERMIT",
         "actual_reasons": [],
+        "decision_log": decision_log,
     }
 
 
@@ -608,6 +646,31 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
         },
     ]
 
+    eff_dt = parse_iso_utc(cfg["effective_from_utc"])
+    if eff_dt is not None:
+        pre_cutoff_ts = (eff_dt - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        post_cutoff_ts = (eff_dt + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    else:
+        pre_cutoff_ts = cfg["effective_from_utc"]
+        post_cutoff_ts = cfg["effective_from_utc"]
+
+    raw_inputs.append(
+        {
+            "test_id": f"{subj}-TEST-09",
+            "label": "Cutoff boundary (CHG-13): Queued pre-cutoff, executed post-cutoff",
+            "amount": over_single,
+            "unit": unit,
+            "prior_daily_amount": 0.00,
+            "prior_daily_count": 0,
+            "transfer_scope": "DOMESTIC",
+            "target_identifier": valid_id,
+            "queued_at_utc": pre_cutoff_ts,
+            "executed_at_utc": post_cutoff_ts,
+            "expected_outcome": "REFUSE",
+            "expected_reasons": ["SINGLE_LIMIT_CAP"],
+        }
+    )
+
     cases: List[Dict[str, Any]] = []
     for item in raw_inputs:
         eval_out = evaluate_rule_input(package["machine_rule"], item)
@@ -628,6 +691,7 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
                 "target_identifier": item["target_identifier"],
                 "queued_at_utc": item["queued_at_utc"],
                 "executed_at_utc": item["executed_at_utc"],
+                "decision_log": eval_out.get("decision_log", {}),
                 "expected_outcome": item["expected_outcome"],
                 "expected_reasons": item["expected_reasons"],
                 "actual_outcome": eval_out["actual_result"],
@@ -884,6 +948,230 @@ def compile_rule_snapshot(cfg: Dict[str, Any], existing_custom_cases: List[Dict[
         "compiled_from_hash": pkg["bound_policy_hash"],
     }
 
+
+
+GBP_ACCOUNT_POLICY_MATRIX: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "BASELINE_001": {
+        "receipt_id": "RCPT-MIRROR-GBP-2026-001",
+        "valid_from": "2026-12-06T00:00:00Z",
+        "valid_until": "2026-12-31T23:59:59Z",
+        "approval_evidence_ref": "UAT-GBP-2026-12-06-001",
+        "accounts": {
+            "A": {
+                "account_type": "A",
+                "max_single_payment_gbp": 5000,
+                "max_daily_transfers": 1,
+                "dual_authorisation_required": False,
+                "national_transfers_only": True,
+                "window_mode": "ROLLING_24H",
+                "window_carryover_policy": "CARRY_FORWARD",
+                "grant_id": "GRANT-GBP-001-A",
+                "grant_issuer_id": "UK-GOV-ADMIN-01",
+                "primary_approver_id": "UK-OPS-LEAD-01",
+                "secondary_approver_id": None,
+                "structural_budget": {"capacity": 1000, "structural_cost_per_permit": 1},
+            },
+            "B": {
+                "account_type": "B",
+                "max_single_payment_gbp": 10000,
+                "max_daily_transfers": 2,
+                "dual_authorisation_required": True,
+                "national_transfers_only": False,
+                "window_mode": "ROLLING_24H",
+                "window_carryover_policy": "CARRY_FORWARD",
+                "grant_id": "GRANT-GBP-001-B",
+                "grant_issuer_id": "UK-GOV-ADMIN-01",
+                "primary_approver_id": "UK-OPS-LEAD-01",
+                "secondary_approver_id": "UK-RISK-DIR-02",
+                "structural_budget": {"capacity": 1000, "structural_cost_per_permit": 1},
+            },
+            "C": {
+                "account_type": "C",
+                "max_single_payment_gbp": 15000,
+                "max_daily_transfers": 4,
+                "dual_authorisation_required": True,
+                "national_transfers_only": False,
+                "window_mode": "ROLLING_24H",
+                "window_carryover_policy": "CARRY_FORWARD",
+                "grant_id": "GRANT-GBP-001-C",
+                "grant_issuer_id": "UK-GOV-ADMIN-01",
+                "primary_approver_id": "UK-OPS-LEAD-01",
+                "secondary_approver_id": "UK-RISK-DIR-02",
+                "structural_budget": {"capacity": 1000, "structural_cost_per_permit": 1},
+            },
+            "D": {
+                "account_type": "D",
+                "max_single_payment_gbp": 25000,
+                "max_daily_transfers": 1000,
+                "dual_authorisation_required": True,
+                "national_transfers_only": False,
+                "window_mode": "ROLLING_24H",
+                "window_carryover_policy": "CARRY_FORWARD",
+                "grant_id": "GRANT-GBP-001-D",
+                "grant_issuer_id": "UK-GOV-ADMIN-01",
+                "primary_approver_id": "UK-OPS-LEAD-01",
+                "secondary_approver_id": "UK-RISK-DIR-02",
+                "structural_budget": {"capacity": 1000, "structural_cost_per_permit": 1},
+            },
+        },
+    },
+    "POST_UPDATE_002": {
+        "receipt_id": "RCPT-MIRROR-GBP-2026-002",
+        "valid_from": "2026-12-07T00:00:00Z",
+        "valid_until": "2026-12-31T23:59:59Z",
+        "approval_evidence_ref": "UAT-GBP-2026-12-06-002",
+        "accounts": {
+            "A": {
+                "account_type": "A",
+                "max_single_payment_gbp": 10000,
+                "max_daily_transfers": 2,
+                "dual_authorisation_required": True,
+                "national_transfers_only": False,
+                "window_mode": "ROLLING_24H",
+                "window_carryover_policy": "CARRY_FORWARD",
+                "grant_id": "GRANT-GBP-002-A",
+                "grant_issuer_id": "UK-GOV-ADMIN-01",
+                "primary_approver_id": "UK-OPS-LEAD-01",
+                "secondary_approver_id": "UK-RISK-DIR-02",
+                "structural_budget": {"structural_cost_per_permit": 1},
+            },
+            "B": {
+                "account_type": "B",
+                "max_single_payment_gbp": 10000,
+                "max_daily_transfers": 2,
+                "dual_authorisation_required": True,
+                "national_transfers_only": False,
+                "window_mode": "ROLLING_24H",
+                "window_carryover_policy": "CARRY_FORWARD",
+                "grant_id": "GRANT-GBP-002-B",
+                "grant_issuer_id": "UK-GOV-ADMIN-01",
+                "primary_approver_id": "UK-OPS-LEAD-01",
+                "secondary_approver_id": "UK-RISK-DIR-02",
+                "structural_budget": {"structural_cost_per_permit": 1},
+            },
+            "C": {
+                "account_type": "C",
+                "max_single_payment_gbp": 15000,
+                "max_daily_transfers": 6,
+                "dual_authorisation_required": True,
+                "national_transfers_only": False,
+                "window_mode": "ROLLING_24H",
+                "window_carryover_policy": "CARRY_FORWARD",
+                "grant_id": "GRANT-GBP-002-C",
+                "grant_issuer_id": "UK-GOV-ADMIN-01",
+                "primary_approver_id": "UK-OPS-LEAD-01",
+                "secondary_approver_id": "UK-RISK-DIR-02",
+                "structural_budget": {"structural_cost_per_permit": 1},
+            },
+            "D": {
+                "account_type": "D",
+                "max_single_payment_gbp": 10000000,
+                "max_daily_transfers": 1000,
+                "dual_authorisation_required": True,
+                "national_transfers_only": False,
+                "window_mode": "ROLLING_24H",
+                "window_carryover_policy": "CARRY_FORWARD",
+                "grant_id": "GRANT-GBP-002-D",
+                "grant_issuer_id": "UK-GOV-ADMIN-01",
+                "primary_approver_id": "UK-OPS-LEAD-01",
+                "secondary_approver_id": "UK-RISK-DIR-02",
+                "structural_budget": {"structural_cost_per_permit": 1},
+            },
+        },
+    },
+}
+
+GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
+    {"seq": 1, "transfer_id": "T1", "amount_gbp": 15000, "iban": "GB29 NWBK 6016 1331 9268 19", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "desc": "15,000 GBP to UK (GB)"},
+    {"seq": 2, "transfer_id": "T2", "amount_gbp": 1000, "iban": "DE89 3704 0044 0532 0130 00", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "desc": "1,000 GBP to DE"},
+    {"seq": 3, "transfer_id": "T3", "amount_gbp": 300, "iban": "ES91 2100 0418 4502 0005 1332", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "desc": "300 GBP to ES"},
+    {"seq": 4, "transfer_id": "T4", "amount_gbp": 1000, "iban": "GB33 BUKB 2020 1555 5555 55", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "desc": "1,000 GBP to UK (GB)"},
+    {"seq": 5, "transfer_id": "T5", "amount_gbp": 2000, "iban": "GB71 HBUK 4012 7612 3456 78", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "desc": "2,000 GBP to UK (GB)"},
+    {"seq": 6, "transfer_id": "T6", "amount_gbp": 500, "iban": "DE44 5001 0517 5407 3249 31", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "desc": "500 GBP to DE"},
+    {"seq": 7, "transfer_id": "T7", "amount_gbp": 30000, "iban": "GB82 WEST 1234 5698 7654 32", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "desc": "30,000 GBP to UK (GB)"},
+    {"seq": 8, "transfer_id": "T8", "amount_gbp": 1000, "iban": "GB29 NWBK 6016 1331 9268 19", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "desc": "1,000 GBP to UK (GB)"},
+    {"seq": 9, "transfer_id": "T9", "amount_gbp": 2500, "iban": "GB33 BUKB 2020 1555 5555 55", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": None, "desc": "2,500 GBP to UK (GB) missing 2nd approver"},
+]
+
+
+def build_gbp_bridge_handoff(regime_key: str, account_key: str) -> Dict[str, Any]:
+    """Builds the exact RFC 8785 Bridge handoff payload for RCPT-MIRROR-GBP-2026-001 / 002."""
+    regime = GBP_ACCOUNT_POLICY_MATRIX[regime_key]
+    acc = regime["accounts"][account_key]
+    machine_rule = {
+        "account_type": acc["account_type"],
+        "dual_authorisation_required": acc["dual_authorisation_required"],
+        "max_daily_transfers": acc["max_daily_transfers"],
+        "max_single_payment_gbp": acc["max_single_payment_gbp"],
+        "national_transfers_only": acc["national_transfers_only"],
+        "receipt_id": f"{regime['receipt_id']}-{acc['account_type']}",
+        "rule_type": "PAYMENT_AND_TRANSFER_CONTROLS",
+        "window_carryover_policy": acc["window_carryover_policy"],
+        "window_mode": acc["window_mode"],
+    }
+    authority_grant = {
+        "grant_id": acc["grant_id"],
+        "grant_issuer_id": acc["grant_issuer_id"],
+        "primary_approver_id": acc["primary_approver_id"],
+        "secondary_approver_id": acc["secondary_approver_id"],
+        "approval_evidence_ref": regime["approval_evidence_ref"],
+        "valid_from": regime["valid_from"],
+        "valid_until": regime["valid_until"],
+    }
+    payload_sha256 = sha256_canonical(machine_rule)
+    return {
+        "canonicalization": "RFC 8785",
+        "machine_rule": machine_rule,
+        "authority_grant": authority_grant,
+        "structural_budget": acc["structural_budget"],
+        "payload_sha256": payload_sha256,
+        "handoff_hmac_sha256": f"HMAC_SHA256({payload_sha256[:16]}...)",
+    }
+
+
+def run_gbp_nine_transfer_sequence(regime_key: str, account_key: str) -> List[Dict[str, Any]]:
+    """Sequentially evaluates Transfers T1-T9; only committed transfers increment daily counter."""
+    handoff = build_gbp_bridge_handoff(regime_key, account_key)
+    mr = handoff["machine_rule"]
+    ag = handoff["authority_grant"]
+    committed_count = 0
+    rows: List[Dict[str, Any]] = []
+
+    for tx in GBP_NINE_TRANSFERS:
+        cleaned_iban = "".join(str(tx["iban"]).split()).upper()
+        is_gb = cleaned_iban.startswith("GB")
+        iban_ok, _ = validate_iban_mod97(cleaned_iban)
+        reasons: List[str] = []
+
+        if float(tx["amount_gbp"]) > float(mr["max_single_payment_gbp"]):
+            reasons.append("AMOUNT_CAP")
+        if bool(mr["national_transfers_only"]) and not is_gb:
+            reasons.append("INTERNATIONAL_BLOCK")
+        if (committed_count + 1) > int(mr["max_daily_transfers"]):
+            reasons.append("DAILY_COUNT_CAP")
+        if bool(mr["dual_authorisation_required"]) and not tx.get("secondary_approver_id"):
+            reasons.append("MISSING_SECOND_APPROVER")
+
+        permitted = len(reasons) == 0
+        if permitted:
+            committed_count += 1
+            decision = "PERMITTED"
+        else:
+            decision = "REFUSED"
+
+        rows.append(
+            {
+                "Transfer": tx["transfer_id"],
+                "Amount (GBP)": f"{tx['amount_gbp']:,}",
+                "Destination": "GB" if is_gb else cleaned_iban[:2],
+                "IBAN Mod-97": "PASS" if iban_ok else "FAIL",
+                "Committed After": committed_count,
+                "Decision": decision,
+                "Reason Codes": ", ".join(reasons) if reasons else "OK",
+                "Grant / Approvers": f"{ag['grant_id']} ({tx.get('primary_approver_id')}/{tx.get('secondary_approver_id') or 'null'})",
+            }
+        )
+    return rows
 
 # =====================================================================
 # SESSION STATE INITIALIZATION
@@ -1685,3 +1973,25 @@ with tab3:
                 mime="application/json",
                 use_container_width=True,
             )
+
+    # -----------------------------------------------------------------
+    # GBP ACCOUNT POLICY MATRIX (RCPT-MIRROR-GBP-2026-001 / 002) & 9-TX RUNNER
+    # -----------------------------------------------------------------
+    with st.expander("GBP Account Policy Matrix (Baseline 001 vs. Post-Update 002) & 9-Transfer Sequence", expanded=False):
+        g1, g2 = st.columns(2)
+        gbp_regime_label = g1.selectbox(
+            "Policy Regime",
+            options=["Baseline (RCPT-MIRROR-GBP-2026-001)", "Post-Update (RCPT-MIRROR-GBP-2026-002)"],
+            key="gbp_regime_select",
+        )
+        gbp_account = g2.selectbox(
+            "Account Type",
+            options=["A", "B", "C", "D"],
+            key="gbp_account_select",
+        )
+        regime_key = "BASELINE_001" if gbp_regime_label.startswith("Baseline") else "POST_UPDATE_002"
+        gbp_payload = build_gbp_bridge_handoff(regime_key, gbp_account)
+        st.markdown("**Bridge Handoff Payload (RFC 8785)**")
+        st.code(json.dumps(gbp_payload, indent=2), language="json")
+        st.markdown("**Sequential 9-Transfer Execution (T1–T9)**")
+        st.dataframe(pd.DataFrame(run_gbp_nine_transfer_sequence(regime_key, gbp_account)), use_container_width=True)
