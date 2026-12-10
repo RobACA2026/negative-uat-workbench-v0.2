@@ -596,6 +596,7 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
     cases: List[Dict[str, Any]] = []
     for item in raw_inputs:
         eval_out = evaluate_rule_input(package["machine_rule"], item)
+        scope_val = item.get("transfer_scope", item.get("route_scope", "DOMESTIC"))
         cases.append(
             {
                 "test_id": item["test_id"],
@@ -607,7 +608,8 @@ def generate_uniform_test_cases(cfg: Dict[str, Any], package: Dict[str, Any]) ->
                 "unit": item["unit"],
                 "prior_daily_amount": item["prior_daily_amount"],
                 "prior_daily_count": item["prior_daily_count"],
-                "route_scope": item["route_scope"],
+                "transfer_scope": scope_val,
+                "route_scope": scope_val,
                 "target_identifier": item["target_identifier"],
                 "queued_at_utc": item["queued_at_utc"],
                 "executed_at_utc": item["executed_at_utc"],
@@ -772,7 +774,7 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
             lines.append(
                 f"| `{v['test_id']}` | {v.get('label', '')} | "
                 f"{v['unit']} {v['amount']:,.2f} | {v['unit']} {v['prior_daily_amount']:,.2f} | "
-                f"{v['prior_daily_count']} | `{v['route_scope']}` | `{v['target_identifier']}` | "
+                f"{v['prior_daily_count']} | `{v.get('transfer_scope', v.get('route_scope', 'DOMESTIC'))}` | `{v['target_identifier']}` | "
                 f"`{v['expected_outcome']}` | `{reasons_str}` |"
             )
         if entry.get("generated_test_code"):
@@ -1359,6 +1361,7 @@ with tab3:
                         "unit": snap["config"]["unit"],
                         "prior_daily_amount": round(float(custom_prior_amt), 2),
                         "prior_daily_count": int(custom_prior_cnt),
+                        "transfer_scope": custom_scope,
                         "route_scope": custom_scope,
                         "target_identifier": "".join(custom_identifier.split()).upper(),
                     }
@@ -1373,7 +1376,8 @@ with tab3:
                         "unit": candidate_input["unit"],
                         "prior_daily_amount": candidate_input["prior_daily_amount"],
                         "prior_daily_count": candidate_input["prior_daily_count"],
-                        "route_scope": candidate_input["route_scope"],
+                        "transfer_scope": candidate_input.get("transfer_scope", candidate_input.get("route_scope", "DOMESTIC")),
+                        "route_scope": candidate_input.get("transfer_scope", candidate_input.get("route_scope", "DOMESTIC")),
                         "target_identifier": candidate_input["target_identifier"],
                         "identifier_mod97_valid": id_ok,
                         "queued_at_utc": custom_queued_utc.strip(),
@@ -1407,7 +1411,7 @@ with tab3:
                         "Amount": f"{v['unit']} {v['amount']:,.2f}",
                         "Prior Daily": f"{v['unit']} {v['prior_daily_amount']:,.2f}",
                         "Prior Count": v["prior_daily_count"],
-                        "Scope": v["route_scope"],
+                        "Scope": v.get("transfer_scope", v.get("route_scope", "DOMESTIC")),
                         "Expected": v["expected_outcome"],
                         "Actual": v.get("actual_outcome", ""),
                         "Reasons": ", ".join(v["expected_reasons"]) if v["expected_reasons"] else "NONE",
