@@ -15,15 +15,11 @@ ROLE_PASSWORDS: Dict[str, str] = { "Elena Vance (Risk)": "password", "Marcus Ste
 STRUCTURAL_BUDGET_TOTAL_OPTIONS = [ "1000", "500", "2500", "10000", "Omit (Carryover from Baseline)", ]
 
 STRUCTURAL_BUDGET_RATE_OPTIONS = [1, 2, 5, 10]
-=====================================================================
 ACCOUNT POLICY MATRIX: BASELINE (001) VS. POST-UPDATE (002) (GBP)
-=====================================================================
 GBP_ACCOUNT_POLICY_MATRIX: Dict[str, Dict[str, Any]] = { "BASELINE_001": { "label": "Baseline (RCPT-MIRROR-GBP-2026-001)", "receipt_prefix": "RCPT-MIRROR-GBP-2026-001", "grant_prefix": "GRANT-GBP-001", "valid_from": "2026-12-06T00:00:00Z", "valid_until": "2026-12-31T23:59:59Z", "approval_evidence_ref": "UAT-GBP-2026-12-06-001", "accounts": { "A": { "account_type": "A", "max_single_payment_gbp": 5000, "max_daily_transfers": 1, "dual_authorisation_required": False, "national_transfers_only": True, "window_mode": "UTC_CALENDAR_DAY", "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY", "grant_issuer_id": "UK-GOV-ADMIN-01", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": None, "budget_total_option": "1000", "budget_rate": 1, }, "B": { "account_type": "B", "max_single_payment_gbp": 10000, "max_daily_transfers": 2, "dual_authorisation_required": True, "national_transfers_only": False, "window_mode": "UTC_CALENDAR_DAY", "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY", "grant_issuer_id": "UK-GOV-ADMIN-01", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "budget_total_option": "1000", "budget_rate": 1, }, "C": { "account_type": "C", "max_single_payment_gbp": 15000, "max_daily_transfers": 4, "dual_authorisation_required": True, "national_transfers_only": False, "window_mode": "UTC_CALENDAR_DAY", "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY", "grant_issuer_id": "UK-GOV-ADMIN-01", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "budget_total_option": "1000", "budget_rate": 1, }, "D": { "account_type": "D", "max_single_payment_gbp": 25000, "max_daily_transfers": 1000, "dual_authorisation_required": True, "national_transfers_only": False, "window_mode": "UTC_CALENDAR_DAY", "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY", "grant_issuer_id": "UK-GOV-ADMIN-01", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "budget_total_option": "1000", "budget_rate": 1, }, }, }, "POST_UPDATE_002": { "label": "Post-Update (RCPT-MIRROR-GBP-2026-002)", "receipt_prefix": "RCPT-MIRROR-GBP-2026-002", "grant_prefix": "GRANT-GBP-002", "valid_from": "2026-12-07T00:00:00Z", "valid_until": "2026-12-31T23:59:59Z", "approval_evidence_ref": "UAT-GBP-2026-12-06-002", "accounts": { "A": { "account_type": "A", "max_single_payment_gbp": 10000, "max_daily_transfers": 2, "dual_authorisation_required": True, "national_transfers_only": False, "window_mode": "UTC_CALENDAR_DAY", "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY", "grant_issuer_id": "UK-GOV-ADMIN-01", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "budget_total_option": "Omit (Carryover from Baseline)", "budget_rate": 1, }, "B": { "account_type": "B", "max_single_payment_gbp": 10000, "max_daily_transfers": 2, "dual_authorisation_required": True, "national_transfers_only": False, "window_mode": "UTC_CALENDAR_DAY", "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY", "grant_issuer_id": "UK-GOV-ADMIN-01", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "budget_total_option": "Omit (Carryover from Baseline)", "budget_rate": 1, }, "C": { "account_type": "C", "max_single_payment_gbp": 15000, "max_daily_transfers": 6, "dual_authorisation_required": True, "national_transfers_only": False, "window_mode": "UTC_CALENDAR_DAY", "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY", "grant_issuer_id": "UK-GOV-ADMIN-01", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "budget_total_option": "Omit (Carryover from Baseline)", "budget_rate": 1, }, "D": { "account_type": "D", "max_single_payment_gbp": 10000000, "max_daily_transfers": 1000, "dual_authorisation_required": True, "national_transfers_only": False, "window_mode": "UTC_CALENDAR_DAY", "window_carryover_policy": "BOUNDARY_EFFECTIVE_ONLY", "grant_issuer_id": "UK-GOV-ADMIN-01", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", "budget_total_option": "Omit (Carryover from Baseline)", "budget_rate": 1, }, }, }, }
 
-GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [ { "test_id": "T1", "label": "T1: 15,000 GBP to UK (GB)", "amount_gbp": 15000, "iban": "GB29 NWBK 6016 1331 9268 19", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T2", "label": "T2: 1,000 GBP to DE (International)", "amount_gbp": 1000, "iban": "DE89 3704 0044 0532 0130 00", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T3", "label": "T3: 300 GBP to ES (International)", "amount_gbp": 300, "iban": "ES91 2100 0418 4502 0005 1332", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T4", "label": "T4: 1,000 GBP to UK (GB)", "amount_gbp": 1000, "iban": "GB33 BUKB 2020 1555 5555 55", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T5", "label": "T5: 2,000 GBP to UK (GB)", "amount_gbp": 2000, "iban": "GB71 HBUK 4012 7612 3456 78", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T6", "label": "T6: 500 GBP to DE (International)", "amount_gbp": 500, "iban": "DE44 5001 0517 5407 3249 31", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T7", "label": "T7: 30,000 GBP to UK (GB)", "amount_gbp": 30000, "iban": "GB82 WEST 1234 5698 7654 32", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T8", "label": "T8: 1,000 GBP to UK (GB)", "amount_gbp": 1000, "iban": "GB29 NWBK 6016 1331 9268 19", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T9", "label": "T9: 2,500 GBP to UK (GB) — Missing 2nd Approver", "amount_gbp": 2500, "iban": "GB33 BUKB 2020 1555 5555 55", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": None, }, ]
-=====================================================================
+GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [ { "test_id": "T1", "label": "T1: 15,000 GBP to UK (GB)", "amount_gbp": 15000, "iban": "GB29 NWBK 6016 1331 9268 19", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T2", "label": "T2: 1,000 GBP to DE (International)", "amount_gbp": 1000, "iban": "DE89 3704 0044 0532 0130 00", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T3", "label": "T3: 300 GBP to ES (International)", "amount_gbp": 300, "iban": "ES91 2100 0418 4502 0005 1332", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T4", "label": "T4: 1,000 GBP to UK (GB)", "amount_gbp": 1000, "iban": "GB33 BUKB 2020 1555 5555 55", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T5", "label": "T5: 2,000 GBP to UK (GB)", "amount_gbp": 2000, "iban": "GB71 HBUK 4012 7612 3456 78", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T6", "label": "T6: 500 GBP to DE (International)", "amount_gbp": 500, "iban": "DE44 5001 0517 5407 3249 31", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T7", "label": "T7: 30,000 GBP to UK (GB)", "amount_gbp": 30000, "iban": "GB82 WEST 1234 5698 7654 32", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T8", "label": "T8: 1,000 GBP to UK (GB)", "amount_gbp": 1000, "iban": "GB29 NWBK 6016 1331 9268 19", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": "UK-RISK-DIR-02", }, { "test_id": "T9", "label": "T9: 2,500 GBP to UK (GB) - Missing 2nd Approver", "amount_gbp": 2500, "iban": "GB33 BUKB 2020 1555 5555 55", "primary_approver_id": "UK-OPS-LEAD-01", "secondary_approver_id": None, }, ]
 DETERMINISTIC HELPERS (ZERO AI / PURE RULE & HASH LOGIC)
-=====================================================================
 def sha256_canonical(obj: Any) -> str: return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
 
 def verify_role_password(role_name: str, entered_password: str) -> bool: expected = ROLE_PASSWORDS.get(role_name) if expected is None or not isinstance(entered_password, str): return False return hmac.compare_digest(entered_password, expected)
@@ -156,7 +152,7 @@ summary = {
 }
 return results, summary
 
-def render_standalone_test_code(handoff: Dict[str, Any], transfers: List[Dict[str, Any]]) -> str: """Generates standalone Python verification script matching Max's Bridge handoff format.""" handoff_literal = json.dumps(handoff, indent=2) transfers_literal = json.dumps(transfers, indent=2) lines = [ '"""Deterministic GBP Account Policy Matrix & Sequential 9-Transfer Verification."""', "import hashlib", "import json", "", f"BRIDGE_HANDOFF = {handoff_literal}", "", f"TRANSFERS = {transfers_literal}", "", "def canonical_sha256(obj: dict) -> str:", '    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)', '    return hashlib.sha256(raw.encode("utf-8")).hexdigest()', "", "def run_sequence() -> None:", '    mr = BRIDGE_HANDOFF["machine_rule"]', '    sb = BRIDGE_HANDOFF["structural_budget"]', '    assert canonical_sha256(mr) == BRIDGE_HANDOFF["payload_sha256"], "RFC 8785 SHA-256 mismatch"', '    budget = int(sb.get("capacity", 1000))', '    rate = int(sb.get("structural_cost_per_permit", 1))', "    committed = 0", "    for tx in TRANSFERS:", '        iban = "".join(tx["iban"].split()).upper()', "        reasons = []", '        if tx["amount_gbp"] > mr["max_single_payment_gbp"]:', '            reasons.append("AMOUNT_CAP")', '        if mr["national_transfers_only"] and not iban.startswith("GB"):', '            reasons.append("INTERNATIONAL_BLOCK")', '        if committed + 1 > mr["max_daily_transfers"]:', '            reasons.append("DAILY_COUNT_CAP")', '        if mr["dual_authorisation_required"] and not tx.get("secondary_approver_id"):', '            reasons.append("MISSING_SECOND_APPROVER")', "        if budget < rate:", '            reasons.append("STRUCTURAL_BUDGET_EXHAUSTED")', "        if not reasons:", "            committed += 1", "            budget -= rate", "            print(f"{tx['test_id']}: PERMITTED (committed={committed}, budget_left={budget})")", "        else:", "            print(f"{tx['test_id']}: REFUSED ({ ' & '.join(reasons) })")", "", 'if name == "main":', "    run_sequence()", ] return "\n".join(lines)
+def render_standalone_test_code(handoff: Dict[str, Any], transfers: List[Dict[str, Any]]) -> str: """Generates standalone Python verification script matching Max's Bridge handoff format.""" handoff_literal = json.dumps(handoff, indent=2) transfers_literal = json.dumps(transfers, indent=2) lines = [ '"""Deterministic GBP Account Policy Matrix & Sequential 9-Transfer Verification."""', "import hashlib", "import json", "", f"BRIDGE_HANDOFF = {handoff_literal}", "", f"TRANSFERS = {transfers_literal}", "", "def canonical_sha256(obj: dict) -> str:", '    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)', '    return hashlib.sha256(raw.encode("utf-8")).hexdigest()', "", "def run_sequence() -> None:", '    mr = BRIDGE_HANDOFF["machine_rule"]', '    sb = BRIDGE_HANDOFF["structural_budget"]', '    assert canonical_sha256(mr) == BRIDGE_HANDOFF["payload_sha256"], "RFC 8785 SHA-256 mismatch"', '    budget = int(sb.get("capacity", 1000))', '    rate = int(sb.get("structural_cost_per_permit", 1))', "    committed = 0", "    for tx in TRANSFERS:", '        iban = "".join(tx["iban"].split()).upper()', "        reasons = []", '        if tx["amount_gbp"] > mr["max_single_payment_gbp"]:', '            reasons.append("AMOUNT_CAP")', '        if mr["national_transfers_only"] and not iban.startswith("GB"):', '            reasons.append("INTERNATIONAL_BLOCK")', '        if committed + 1 > mr["max_daily_transfers"]:', '            reasons.append("DAILY_COUNT_CAP")', '        if mr["dual_authorisation_required"] and not tx.get("secondary_approver_id"):', '            reasons.append("MISSING_SECOND_APPROVER")', "        if budget < rate:", '            reasons.append("STRUCTURAL_BUDGET_EXHAUSTED")', "        if not reasons:", "            committed += 1", "            budget -= rate", '            print(f"{tx['test_id']}: PERMITTED (committed={committed}, budget_left={budget})")', "        else:", "            print(f"{tx['test_id']}: REFUSED ({ ' & '.join(reasons) })")", "", 'if name == "main":', "    run_sequence()", ] return "\n".join(lines)
 
 def create_new_handoff_pack() -> Dict[str, Any]: now_utc = datetime.now(timezone.utc) suffix = uuid.uuid4().hex[:6].upper() return { "pack_id": f"PACK-GBP-{now_utc.strftime('%Y%m%d-%H%M%S')}-{suffix}", "created_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"), "workbench_version": WORKBENCH_VERSION, "source_repo_ref": SOURCE_REPO_REF, "target_engine": "NC25OL v01.13.01 (pilot profile 0.2.0)", "rules": [], }
 
@@ -179,7 +175,7 @@ for idx, entry in enumerate(pack["rules"], start=1):
             json.dumps(h, indent=2),
             "```",
             "",
-            "### Sequential Transfer Results (T1–T9)",
+            "### Sequential Transfer Results (T1-T9)",
             "| Transfer | Amount (GBP) | Corridor | IBAN Trace | Outcome | Reasons | Committed | Budget Left |",
             "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
         ]
@@ -192,9 +188,7 @@ for idx, entry in enumerate(pack["rules"], start=1):
         )
     lines.extend(["", "---", ""])
 return "\n".join(lines)
-=====================================================================
 SESSION STATE INITIALIZATION
-=====================================================================
 if "engine" not in st.session_state: st.session_state.engine = GovernanceEngine()
 
 if "compiled_handoff_snapshot" not in st.session_state: st.session_state.compiled_handoff_snapshot = None
@@ -208,15 +202,11 @@ if "handoff_pack" not in st.session_state: st.session_state.handoff_pack = creat
 if "pack_reset_notice" not in st.session_state: st.session_state.pack_reset_notice = None
 
 engine = st.session_state.engine
-=====================================================================
 HEADER & NAVIGATION TABS
-=====================================================================
 st.title("Rule & Boundary Test Workbench") st.caption( f"Version: {WORKBENCH_VERSION} | Reference Artifacts: {SOURCE_REPO_REF} | " "UK GBP Account Policy Matrix (RFC 8785 Canonicalization & Sequential Transfer Harness)" )
 
 tab1, tab2, tab3 = st.tabs( [ "Overview", "Boundary Tests (18)", "Rule Builder & Test Generator", ] )
-=====================================================================
 TAB 1: OVERVIEW
-=====================================================================
 with tab1: st.subheader("Account Policy Matrix & Bridge Handoff Verification") chain_valid, _ = engine.ledger.verify_chain(engine.ledger.records) c1, c2, c3 = st.columns(3) c1.metric("Deterministic Boundary Vectors", "18 / 18") c2.metric("Shadow Simulation Status", "PASS" if os.path.exists("shadow_48h_report.json") else "READY") c3.metric("Ledger Chain Integrity", "VERIFIED" if chain_valid else "BROKEN")
 
 st.markdown(
@@ -228,12 +218,10 @@ Dual-Output Bridge Handoff & Core Stability: Keeps your primary workbench rule s
 
 Configurable Window Mode & Carryover Policy: Supports both UTC_CALENDAR_DAY (midnight UTC cutover) and ROLLING_24H (24-hour quiet-period rule) alongside BOUNDARY_EFFECTIVE_ONLY and CARRY_FORWARD so hashes are computed only after policy settings are applied.
 
-Sequential 9-Transfer Test Suite (T1–T9) & Multi-Reason Refusals: Executes Transfers 1 to 9 sequentially within a single window across Accounts A, B, C, and D so only committed transfers increment daily counts, and surfaces all applicable refusal reasons simultaneously (including dual reasons on T7 when multiple constraints fail). """ )
+Sequential 9-Transfer Test Suite (T1-T9) & Multi-Reason Refusals: Executes Transfers 1 to 9 sequentially within a single window across Accounts A, B, C, and D so only committed transfers increment daily counts, and surfaces all applicable refusal reasons simultaneously (including dual reasons on T7 when multiple constraints fail). """ )
 
 if os.path.exists("shadow_48h_report.json"): with st.expander("Latest 48-Hour Shadow Run Evidence", expanded=False): st.json(load_json_if_exists("shadow_48h_report.json"))
-=====================================================================
 TAB 2: 18 DETERMINISTIC BOUNDARY TESTS
-=====================================================================
 with tab2: st.subheader("18 Deterministic Boundary Tests (Governance Engine)") if st.button("Run All 18 Boundary Tests"): engine.reset_state() vectors = build_uat_vectors() results = [] for vec in vectors: case_id = vec["case_id"] prong = vec["prong"] expected_decision = vec["expected_decision"] expected_reason = vec["expected_reason_code"]
 
         if prong == "PRONG_1":
@@ -265,14 +253,10 @@ with tab2: st.subheader("18 Deterministic Boundary Tests (Governance Engine)") i
             }
         )
     st.dataframe(pd.DataFrame(results), use_container_width=True)
-=====================================================================
 TAB 3: RULE BUILDER & TEST GENERATOR (MATCHING MAX HANDOFF FORMAT)
-=====================================================================
-with tab3: st.subheader("GBP Account Policy Builder & Sequential Transfer Test Harness") st.caption( "Create custom rules or load Baseline (001) / Post-Update (002) presets for Accounts A–D, " "run the 9-transfer negative UAT sequence (T1–T9), and generate NC25OL Bridge handoff output on demand." )
+with tab3: st.subheader("GBP Account Policy Builder & Sequential Transfer Test Harness") st.caption( "Create custom rules or load Baseline (001) / Post-Update (002) presets for Accounts A-D, " "run the 9-transfer negative UAT sequence (T1-T9), and generate NC25OL Bridge handoff output on demand." )
 
-# -----------------------------------------------------------------
 # SECTION A: SELECT POLICY REGIME & ACCOUNT TYPE
-# -----------------------------------------------------------------
 with st.container(border=True):
     st.markdown("### A. Select Policy Regime & Account Type")
     a1, a2 = st.columns(2)
@@ -292,9 +276,7 @@ with st.container(border=True):
     default_receipt_id = f"{regime_meta['receipt_prefix']}-{account_choice}"
     default_grant_id = f"{regime_meta['grant_prefix']}-{account_choice}"
 
-# -----------------------------------------------------------------
 # SECTION B: RULE PARAMETERS, STRUCTURAL BUDGET & AUTHORITY GRANT
-# -----------------------------------------------------------------
 with st.container(border=True):
     st.markdown("### B. Machine Rule, Structural Budget & Authority Grant Parameters")
 
@@ -500,9 +482,7 @@ with st.container(border=True):
         }
         st.session_state.nc25ol_handoff_visible = True
 
-# -----------------------------------------------------------------
 # SECTION C: POLICY SUMMARY & BRIDGE HANDOFF JSON (SIDE BY SIDE)
-# -----------------------------------------------------------------
 with st.container(border=True):
     st.markdown("### C. Policy Summary & Bridge Handoff Payload (RFC 8785)")
     snap = st.session_state.compiled_handoff_snapshot
@@ -553,14 +533,12 @@ with st.container(border=True):
                     st.session_state.nc25ol_handoff_visible = True
                     st.rerun()
 
-# -----------------------------------------------------------------
-# SECTION D: SEQUENTIAL 9-TRANSFER SUITE (T1–T9) & EXPORT PACK
-# -----------------------------------------------------------------
+# SECTION D: SEQUENTIAL 9-TRANSFER SUITE (T1-T9) & EXPORT PACK
 with st.container(border=True):
-    st.markdown("### D. Sequential Transfer Suite (T1–T9) & Export Pack")
+    st.markdown("### D. Sequential Transfer Suite (T1-T9) & Export Pack")
     snap = st.session_state.compiled_handoff_snapshot
     if snap is None:
-        st.info("Generate a rule in Section B first to run Transfers T1–T9.")
+        st.info("Generate a rule in Section B first to run Transfers T1-T9.")
     else:
         all_transfers = GBP_NINE_TRANSFERS + st.session_state.custom_transfers
         tx_results, tx_summary = evaluate_sequential_transfers(snap["bridge_handoff"], all_transfers)
@@ -665,9 +643,7 @@ with st.container(border=True):
                 st.session_state.pack_reset_notice = f"Started new export pack `{new_pack['pack_id']}`."
                 st.rerun()
 
-# -----------------------------------------------------------------
 # RECORDED EXPORT PACK & DOWNLOAD BUTTONS
-# -----------------------------------------------------------------
 with st.container(border=True):
     pack = st.session_state.handoff_pack
     st.markdown(f"### Recorded Export Pack (`{pack['pack_id']}`)")
