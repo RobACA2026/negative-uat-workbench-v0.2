@@ -134,21 +134,6 @@ def verify_role_password(role_name: str, entered_password: str) -> bool:
     return hmac.compare_digest(entered_password, expected)
 
 
-def parse_iso_utc(ts: str) -> datetime | None:
-    if not isinstance(ts, str) or not ts.strip():
-        return None
-    raw = ts.strip()
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
 def validate_iban_mod97(iban: str) -> Tuple[bool, str]:
     cleaned = "".join(str(iban or "").split()).upper()
     if len(cleaned) < 15 or len(cleaned) > 34:
@@ -172,46 +157,21 @@ def validate_signoff_controls(
     test_author_password: str,
     approver_role: str,
     approver_password: str,
-    dual_verification_checked: bool,
 ) -> Tuple[bool, List[str]]:
     errors: List[str] = []
     if test_author_role.strip() == approver_role.strip():
         errors.append(
-            "Sign-off violation: Test Author ID and Approver ID cannot be the same person/role."
+            "Sign-off violation: Test Author ID and Approver ID cannot be the same person or role."
         )
     if not verify_role_password(test_author_role, test_author_password):
         errors.append(
-            f"Authentication failed for Test Author ({test_author_role}): enter valid password."
+            f"Authentication failed for Test Author ({test_author_role}): enter a valid password."
         )
     if not verify_role_password(approver_role, approver_password):
         errors.append(
-            f"Authentication failed for Approver ({approver_role}): enter valid password."
-        )
-    if not dual_verification_checked:
-        errors.append(
-            "Dual-Verification Check required: confirm that the custom rule parameters and RFC 8785 Bridge handoff payload match."
+            f"Authentication failed for Approver ({approver_role}): enter a valid password."
         )
     return len(errors) == 0, errors
-
-
-def validate_authority_grant_sod(
-    authority_grant: Dict[str, Any], dual_auth_required: bool
-) -> List[str]:
-    errs: List[str] = []
-    issuer = str(authority_grant.get("grant_issuer_id") or "").strip()
-    primary = str(authority_grant.get("primary_approver_id") or "").strip()
-    secondary = str(authority_grant.get("secondary_approver_id") or "").strip()
-
-    if not issuer or not primary:
-        errs.append("Authority Grant requires both grant_issuer_id and primary_approver_id.")
-    if issuer and issuer in {primary, secondary}:
-        errs.append("Separation of Duties violation: grant_issuer_id cannot match an approver ID.")
-    if dual_auth_required:
-        if not secondary:
-            errs.append("Dual authorisation is true: secondary_approver_id is required.")
-        elif primary == secondary:
-            errs.append("Separation of Duties violation: primary_approver_id and secondary_approver_id must differ.")
-    return errs
 
 
 def build_human_rule_text(cfg: Dict[str, Any]) -> str:
@@ -221,9 +181,9 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
         else "both domestic (GB) and international transfers"
     )
     dual_text = (
-        f"Dual authorisation required (Primary: {cfg['primary_approver_id']}, Secondary: {cfg['secondary_approver_id']})."
+        f"Dual authorisation required (Approver: {cfg['approver_role']})."
         if cfg["dual_authorisation_required"]
-        else f"Single authorisation (Primary: {cfg['primary_approver_id']}, Secondary: null)."
+        else f"Single authorisation (Approver: {cfg['approver_role']})."
     )
     budget_text = (
         f"Structural budget capacity {cfg['budget_total_option']} at {cfg['budget_rate']} permit(s) per committed transfer."
@@ -240,7 +200,7 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
         f"GBP {int(cfg['max_single_payment_gbp']):,} per single transfer and "
         f"{int(cfg['max_daily_transfers'])} transfer(s) per {cfg['window_mode']} window [{boundary_note}] "
         f"({cfg['window_carryover_policy']}). {dual_text} {budget_text} "
-        f"Valid {cfg['valid_from']} to {cfg['valid_until']} (Evidence: {cfg['approval_evidence_ref']})."
+        f"Authored by {cfg['test_author_role']} and approved by {cfg['approver_role']}."
     )
 
 
@@ -260,20 +220,12 @@ def build_bridge_handoff_payload(
         "window_mode": str(cfg["window_mode"]),
     }
 
-    secondary_val = cfg.get("secondary_approver_id")
-    if secondary_val is not None and str(secondary_val).strip() in {"", "None", "null", "NULL"}:
-        secondary_val = None
-    elif secondary_val is not None:
-        secondary_val = str(secondary_val).strip()
-
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     authority_grant = {
-        "grant_id": str(cfg["grant_id"]).strip(),
-        "grant_issuer_id": str(cfg["grant_issuer_id"]).strip(),
-        "primary_approver_id": str(cfg["primary_approver_id"]).strip(),
-        "secondary_approver_id": secondary_val,
-        "approval_evidence_ref": str(cfg["approval_evidence_ref"]).strip(),
-        "valid_from": str(cfg["valid_from"]).strip(),
-        "valid_until": str(cfg["valid_until"]).strip(),
+        "grant_id": f"GRANT-{str(cfg['receipt_id']).strip()}",
+        "test_author_id": str(cfg["test_author_role"]).strip(),
+        "approver_id": str(cfg["approver_role"]).strip(),
+        "issued_at_utc": now_iso,
     }
 
     structural_budget: Dict[str, Any] = {}
@@ -535,7 +487,7 @@ with tab1:
 This workbench (`{WORKBENCH_VERSION}`) lets you define custom transfer rules, inspect live RFC 8785 Bridge handoff payloads,
 and run sequential 9-transfer tests (`T1-T9`) aligned with `{SOURCE_REPO_REF}`:
 
-1. **Direct Custom Rule Configuration:** Configure transfer limits, corridor scope, window mode, carryover policy, structural budget, and authority grant fields directly, using custom tracking Receipt IDs and a flexible string `account_type` (defaulting to `"CUSTOM"`).
+1. **Direct Custom Rule Configuration:** Configure transfer limits, corridor scope, window mode, carryover policy, and structural budget parameters directly, using custom tracking Receipt IDs and a flexible string `account_type` (defaulting to `"CUSTOM"`).
 2. **On-Demand NC25OL Bridge Handoff:** Generates the RFC 8785 payload (`machine_rule`, `authority_grant`, `structural_budget`, `payload_sha256`, and `handoff_hmac_sha256`) only after window and carryover settings are applied.
 3. **Sequential Transfer Suite (T1-T9) & Multi-Reason Refusals:** Runs transfers sequentially within a single window, increments daily counts only on permitted transfers, and surfaces every applicable refusal reason simultaneously.
         """
@@ -590,12 +542,12 @@ with tab2:
 with tab3:
     st.subheader("Custom Rule Builder & Sequential Transfer Test Harness")
     st.caption(
-        "Enter a custom tracking Receipt ID and configure limits, windows, structural budget, "
-        "and authority grant parameters directly, then run T1-T9 or generate NC25OL Bridge handoff output."
+        "Enter a custom tracking Receipt ID and configure limits, windows, and structural budget "
+        "parameters directly, then run T1-T9 or generate NC25OL Bridge handoff output."
     )
 
     with st.container(border=True):
-        st.markdown("### 1. Machine Rule, Structural Budget & Authority Grant Parameters")
+        st.markdown("### 1. Machine Rule & Structural Budget Parameters")
 
         r1c1, r1c2, r1c3 = st.columns(3)
         receipt_id = r1c1.text_input(
@@ -675,46 +627,6 @@ with tab3:
             key="b_sb_rate_custom",
         )
 
-        st.markdown("**Authority Grant (`authority_grant`)**")
-        ag1, ag2, ag3, ag4 = st.columns(4)
-        grant_id = ag1.text_input(
-            "Grant ID",
-            value="GRANT-CUSTOM-GBP-001",
-            key="b_gid_custom",
-        )
-        grant_issuer_id = ag2.text_input(
-            "Grant Issuer ID",
-            value="UK-GOV-ADMIN-01",
-            key="b_gissuer_custom",
-        )
-        primary_approver_id = ag3.text_input(
-            "Primary Approver ID",
-            value="UK-OPS-LEAD-01",
-            key="b_gprim_custom",
-        )
-        secondary_approver_raw = ag4.text_input(
-            "Secondary Approver ID (or null)",
-            value="null",
-            key="b_gsec_custom",
-        )
-
-        ag5, ag6, ag7 = st.columns(3)
-        approval_evidence_ref = ag5.text_input(
-            "Approval Evidence Ref",
-            value="UAT-CUSTOM-GBP-001",
-            key="b_gev_custom",
-        )
-        valid_from = ag6.text_input(
-            "Valid From (UTC)",
-            value="2026-12-06T00:00:00Z",
-            key="b_gfrom_custom",
-        )
-        valid_until = ag7.text_input(
-            "Valid Until (UTC)",
-            value="2026-12-31T23:59:59Z",
-            key="b_guntil_custom",
-        )
-
         st.markdown("**Workbench Sign-Off Controls**")
         s1, s2, s3, s4 = st.columns(4)
         test_author_role = s1.selectbox("Test Author ID", options=ROLE_OPTIONS, index=0, key="b_author")
@@ -733,35 +645,23 @@ with tab3:
             "window_carryover_policy": window_carryover_policy,
             "budget_total_option": budget_total_option,
             "budget_rate": int(budget_rate),
-            "grant_id": grant_id,
-            "grant_issuer_id": grant_issuer_id,
-            "primary_approver_id": primary_approver_id,
-            "secondary_approver_id": None if secondary_approver_raw.strip() in {"", "null", "NULL", "None"} else secondary_approver_raw.strip(),
-            "approval_evidence_ref": approval_evidence_ref,
-            "valid_from": valid_from,
-            "valid_until": valid_until,
             "test_author_role": test_author_role,
             "approver_role": approver_role,
             "dual_verification_confirmed": True,
         }
 
         preview_handoff = build_bridge_handoff_payload(current_cfg)
-        sod_errors = validate_authority_grant_sod(
-            preview_handoff["authority_grant"],
-            bool(dual_authorisation_required),
-        )
         signoff_valid, signoff_errors = validate_signoff_controls(
             test_author_role=test_author_role,
             test_author_password=test_author_password,
             approver_role=approver_role,
             approver_password=approver_password,
-            dual_verification_checked=True,
         )
 
-        for err in sod_errors + signoff_errors:
+        for err in signoff_errors:
             st.error(err)
 
-        action_disabled = len(sod_errors) > 0 or not signoff_valid
+        action_disabled = not signoff_valid
         b_col1, b_col2 = st.columns(2)
         generate_clicked = b_col1.button(
             "Generate Rule & Run 9-Transfer Sequence",
@@ -794,7 +694,7 @@ with tab3:
     with st.container(border=True):
         st.markdown("### 2. Policy Summary & Bridge Handoff Payload (RFC 8785)")
         snap = st.session_state.compiled_handoff_snapshot
-        if snap is not None and len(sod_errors) == 0 and signoff_valid:
+        if snap is not None and signoff_valid:
             snap = {
                 "config": current_cfg,
                 "human_rule_text": build_human_rule_text(current_cfg),
