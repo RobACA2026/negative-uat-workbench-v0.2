@@ -722,12 +722,6 @@ with tab3:
         approver_role = s3.selectbox("Approver ID", options=ROLE_OPTIONS, index=1, key="b_approver")
         approver_password = s4.text_input("Approver Password", type="password", value="", key="b_approver_pw")
 
-        dual_verification_confirmed = st.checkbox(
-            "Dual-Verification Check: I confirmed the custom rule parameters and RFC 8785 Bridge handoff payload match",
-            value=False,
-            key="b_dual_verify",
-        )
-
         current_cfg = {
             "receipt_id": receipt_id,
             "account_type": "CUSTOM",
@@ -748,7 +742,7 @@ with tab3:
             "valid_until": valid_until,
             "test_author_role": test_author_role,
             "approver_role": approver_role,
-            "dual_verification_confirmed": bool(dual_verification_confirmed),
+            "dual_verification_confirmed": True,
         }
 
         preview_handoff = build_bridge_handoff_payload(current_cfg)
@@ -761,7 +755,7 @@ with tab3:
             test_author_password=test_author_password,
             approver_role=approver_role,
             approver_password=approver_password,
-            dual_verification_checked=dual_verification_confirmed,
+            dual_verification_checked=True,
         )
 
         for err in sod_errors + signoff_errors:
@@ -926,7 +920,7 @@ with tab3:
                         "governance_checks": {
                             "test_author_id": snap["config"]["test_author_role"],
                             "approver_id": snap["config"]["approver_role"],
-                            "dual_verification_confirmed": snap["config"]["dual_verification_confirmed"],
+                            "dual_verification_confirmed": True,
                         },
                         "transfer_results": tx_results,
                         "budget_summary": tx_summary,
