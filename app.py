@@ -15,7 +15,8 @@ from governance_engine import (
 )
 from stress_simulator_48h import build_uat_vectors
 
-WORKBENCH_VERSION = "negative-uat-workbench-v0.2" SOURCE_REPO_REF = "Mippob/pilot-gbp"
+WORKBENCH_VERSION = "negative-uat-workbench-v0.2"
+SOURCE_REPO_REF = "Mippob/pilot-gbp"
 
 st.set_page_config( page_title="Rule & Boundary Test Workbench", layout="wide", )
 
