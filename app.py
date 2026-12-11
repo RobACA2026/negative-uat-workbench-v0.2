@@ -3,7 +3,7 @@ import hmac
 import json
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Tuple
 
 import pandas as pd
@@ -46,6 +46,9 @@ STRUCTURAL_BUDGET_TOTAL_OPTIONS = [
 ]
 
 STRUCTURAL_BUDGET_RATE_OPTIONS = [1, 2, 5, 10]
+
+UTC_TIME_OPTIONS = [f"{hour:02d}:{minute:02d}:00" for hour in range(24) for minute in (0, 30)]
+UTC_TIME_OPTIONS.append("23:59:59")
 
 GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
@@ -123,6 +126,10 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
 ]
 
 
+def format_utc_timestamp(selected_date: date, selected_time: str) -> str:
+    return f"{selected_date.isoformat()}T{selected_time}Z"
+
+
 def sha256_canonical(obj: Any) -> str:
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
 
@@ -157,6 +164,8 @@ def validate_signoff_controls(
     test_author_password: str,
     approver_role: str,
     approver_password: str,
+    valid_from_utc: str,
+    valid_until_utc: str,
 ) -> Tuple[bool, List[str]]:
     errors: List[str] = []
     if test_author_role.strip() == approver_role.strip():
@@ -170,6 +179,10 @@ def validate_signoff_controls(
     if not verify_role_password(approver_role, approver_password):
         errors.append(
             f"Authentication failed for Approver ({approver_role}): enter a valid password."
+        )
+    if valid_from_utc >= valid_until_utc:
+        errors.append(
+            "Validity window error: Valid From (UTC) must be earlier than Valid Until (UTC)."
         )
     return len(errors) == 0, errors
 
@@ -200,6 +213,7 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
         f"GBP {int(cfg['max_single_payment_gbp']):,} per single transfer and "
         f"{int(cfg['max_daily_transfers'])} transfer(s) per {cfg['window_mode']} window [{boundary_note}] "
         f"({cfg['window_carryover_policy']}). {dual_text} {budget_text} "
+        f"Active from {cfg['valid_from']} to {cfg['valid_until']}. "
         f"Authored by {cfg['test_author_role']} and approved by {cfg['approver_role']}."
     )
 
@@ -225,6 +239,8 @@ def build_bridge_handoff_payload(
         "grant_id": f"GRANT-{str(cfg['receipt_id']).strip()}",
         "test_author_id": str(cfg["test_author_role"]).strip(),
         "approver_id": str(cfg["approver_role"]).strip(),
+        "valid_from": str(cfg["valid_from"]).strip(),
+        "valid_until": str(cfg["valid_until"]).strip(),
         "issued_at_utc": now_iso,
     }
 
@@ -393,13 +409,14 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
         f"- **Recorded Rules:** {len(pack['rules'])}",
         "",
         "## Audit Trail",
-        "| Receipt ID | Account Type | Max Single (GBP) | Max Daily | Window Mode | Carryover Policy | Dual Auth | National Only | Structural Budget | Payload SHA-256 | Test Author | Approver |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        "| Receipt ID | Account Type | Max Single (GBP) | Max Daily | Window Mode | Carryover Policy | Dual Auth | National Only | Structural Budget | Valid From | Valid Until | Payload SHA-256 | Test Author | Approver |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
     for entry in pack["rules"]:
         h = entry["bridge_handoff"]
         mr = h["machine_rule"]
         sb = h["structural_budget"]
+        ag = h.get("authority_grant", {})
         gc = entry["governance_checks"]
         sb_str = (
             f"capacity={sb['capacity']}, rate={sb['structural_cost_per_permit']}"
@@ -410,6 +427,7 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
             f"| {mr['receipt_id']} | {mr['account_type']} | {mr['max_single_payment_gbp']:,} | "
             f"{mr['max_daily_transfers']} | {mr['window_mode']} | {mr['window_carryover_policy']} | "
             f"{mr['dual_authorisation_required']} | {mr['national_transfers_only']} | {sb_str} | "
+            f"{ag.get('valid_from', '')} | {ag.get('valid_until', '')} | "
             f"{h['payload_sha256'][:16]}... | {gc['test_author_id']} | {gc['approver_id']} |"
         )
 
@@ -417,11 +435,13 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
     for idx, entry in enumerate(pack["rules"], start=1):
         h = entry["bridge_handoff"]
         mr = h["machine_rule"]
+        ag = h.get("authority_grant", {})
         lines.extend(
             [
                 f"## {idx}. {mr['receipt_id']} ({mr['account_type']})",
                 f"- **Summary:** {entry['human_rule_text']}",
                 f"- **Window Mode:** `{mr['window_mode']}` | **Carryover Policy:** `{mr['window_carryover_policy']}`",
+                f"- **Validity Window (UTC):** `{ag.get('valid_from', '')}` to `{ag.get('valid_until', '')}`",
                 f"- **Payload SHA-256 (RFC 8785):** `{h['payload_sha256']}`",
                 f"- **Handoff HMAC-SHA256:** `{h['handoff_hmac_sha256']}`",
                 "",
@@ -487,7 +507,7 @@ with tab1:
 This workbench (`{WORKBENCH_VERSION}`) lets you define custom transfer rules, inspect live RFC 8785 Bridge handoff payloads,
 and run sequential 9-transfer tests (`T1-T9`) aligned with `{SOURCE_REPO_REF}`:
 
-1. **Direct Custom Rule Configuration:** Configure transfer limits, corridor scope, window mode, carryover policy, and structural budget parameters directly, using custom tracking Receipt IDs and a flexible string `account_type` (defaulting to `"CUSTOM"`).
+1. **Direct Custom Rule Configuration:** Configure transfer limits, corridor scope, window mode, carryover policy, structural budget, and validity window parameters directly, using custom tracking Receipt IDs and a flexible string `account_type` (defaulting to `"CUSTOM"`).
 2. **On-Demand NC25OL Bridge Handoff:** Generates the RFC 8785 payload (`machine_rule`, `authority_grant`, `structural_budget`, `payload_sha256`, and `handoff_hmac_sha256`) only after window and carryover settings are applied.
 3. **Sequential Transfer Suite (T1-T9) & Multi-Reason Refusals:** Runs transfers sequentially within a single window, increments daily counts only on permitted transfers, and surfaces every applicable refusal reason simultaneously.
         """
@@ -542,12 +562,12 @@ with tab2:
 with tab3:
     st.subheader("Custom Rule Builder & Sequential Transfer Test Harness")
     st.caption(
-        "Enter a custom tracking Receipt ID and configure limits, windows, and structural budget "
-        "parameters directly, then run T1-T9 or generate NC25OL Bridge handoff output."
+        "Enter a custom tracking Receipt ID and configure limits, windows, structural budget, "
+        "and UTC validity dates directly, then run T1-T9 or generate NC25OL Bridge handoff output."
     )
 
     with st.container(border=True):
-        st.markdown("### 1. Machine Rule & Structural Budget Parameters")
+        st.markdown("### 1. Machine Rule, Structural Budget & Validity Window Parameters")
 
         r1c1, r1c2, r1c3 = st.columns(3)
         receipt_id = r1c1.text_input(
@@ -627,6 +647,34 @@ with tab3:
             key="b_sb_rate_custom",
         )
 
+        st.markdown("**Rule Validity Window (UTC)**")
+        vw1, vw2, vw3, vw4 = st.columns(4)
+        valid_from_date = vw1.date_input(
+            "Valid From Date (UTC)",
+            value=date(2026, 12, 11),
+            key="b_from_date",
+        )
+        valid_from_time = vw2.selectbox(
+            "Valid From Time (UTC)",
+            options=UTC_TIME_OPTIONS,
+            index=0,
+            key="b_from_time",
+        )
+        valid_until_date = vw3.date_input(
+            "Valid Until Date (UTC)",
+            value=date(2026, 12, 31),
+            key="b_until_date",
+        )
+        valid_until_time = vw4.selectbox(
+            "Valid Until Time (UTC)",
+            options=UTC_TIME_OPTIONS,
+            index=len(UTC_TIME_OPTIONS) - 1,
+            key="b_until_time",
+        )
+
+        valid_from_utc = format_utc_timestamp(valid_from_date, valid_from_time)
+        valid_until_utc = format_utc_timestamp(valid_until_date, valid_until_time)
+
         st.markdown("**Workbench Sign-Off Controls**")
         s1, s2, s3, s4 = st.columns(4)
         test_author_role = s1.selectbox("Test Author ID", options=ROLE_OPTIONS, index=0, key="b_author")
@@ -645,6 +693,8 @@ with tab3:
             "window_carryover_policy": window_carryover_policy,
             "budget_total_option": budget_total_option,
             "budget_rate": int(budget_rate),
+            "valid_from": valid_from_utc,
+            "valid_until": valid_until_utc,
             "test_author_role": test_author_role,
             "approver_role": approver_role,
             "dual_verification_confirmed": True,
@@ -656,6 +706,8 @@ with tab3:
             test_author_password=test_author_password,
             approver_role=approver_role,
             approver_password=approver_password,
+            valid_from_utc=valid_from_utc,
+            valid_until_utc=valid_until_utc,
         )
 
         for err in signoff_errors:
@@ -711,6 +763,7 @@ with tab3:
             h = snap["bridge_handoff"]
             mr = h["machine_rule"]
             sb = h["structural_budget"]
+            ag = h.get("authority_grant", {})
             left_col, right_col = st.columns(2)
             with left_col:
                 st.markdown("**Readable Rule Summary**")
@@ -728,6 +781,8 @@ with tab3:
                     f"- **Structural Budget:** Total = `{sb.get('capacity', 'Omitted (Carryover)')}`, "
                     f"Rate = `{sb['structural_cost_per_permit']} permit/transfer`"
                 )
+                st.write(f"- **Valid From (UTC):** `{ag.get('valid_from', '')}`")
+                st.write(f"- **Valid Until (UTC):** `{ag.get('valid_until', '')}`")
                 st.write(f"- **RFC 8785 `payload_sha256`:** `{h['payload_sha256']}`")
                 st.write(f"- **Handoff `handoff_hmac_sha256`:** `{h['handoff_hmac_sha256']}`")
 
@@ -863,6 +918,7 @@ with tab3:
                 h = r["bridge_handoff"]
                 mr = h["machine_rule"]
                 sb = h["structural_budget"]
+                ag = h.get("authority_grant", {})
                 gc = r["governance_checks"]
                 audit_rows.append(
                     {
@@ -874,6 +930,8 @@ with tab3:
                         "Carryover Policy": mr["window_carryover_policy"],
                         "Budget Total": sb.get("capacity", "Omitted (Carryover)"),
                         "Budget Rate": sb["structural_cost_per_permit"],
+                        "Valid From": ag.get("valid_from", ""),
+                        "Valid Until": ag.get("valid_until", ""),
                         "Payload SHA-256": h["payload_sha256"][:16] + "...",
                         "Test Author": gc["test_author_id"],
                         "Approver": gc["approver_id"],
