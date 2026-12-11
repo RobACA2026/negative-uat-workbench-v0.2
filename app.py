@@ -189,7 +189,7 @@ def validate_signoff_controls(
         )
     if not dual_verification_checked:
         errors.append(
-            "Dual-Verification Check required: confirm that the natural-language rule and cryptographic rule match before locking."
+            "Dual-Verification Check required: confirm that the custom rule parameters and RFC 8785 Bridge handoff payload match."
         )
     return len(errors) == 0, errors
 
@@ -595,7 +595,7 @@ with tab3:
     )
 
     with st.container(border=True):
-        st.markdown("### B. Machine Rule, Structural Budget & Authority Grant Parameters")
+        st.markdown("### 1. Machine Rule, Structural Budget & Authority Grant Parameters")
 
         r1c1, r1c2, r1c3 = st.columns(3)
         receipt_id = r1c1.text_input(
@@ -655,6 +655,10 @@ with tab3:
         )
 
         st.markdown("**Structural Budget Controls**")
+        st.caption(
+            "A non-renewing permit pool that tracks cumulative capacity consumed across sequential transfers "
+            "at the configured rate (`structural_cost_per_permit`), refusing transfers with `STRUCTURAL_BUDGET_EXHAUSTED` once depleted."
+        )
         sb1, sb2 = st.columns(2)
         budget_total_option = sb1.selectbox(
             "Structural Budget Total (`capacity`)",
@@ -794,7 +798,7 @@ with tab3:
             st.session_state.nc25ol_handoff_visible = True
 
     with st.container(border=True):
-        st.markdown("### C. Policy Summary & Bridge Handoff Payload (RFC 8785)")
+        st.markdown("### 2. Policy Summary & Bridge Handoff Payload (RFC 8785)")
         snap = st.session_state.compiled_handoff_snapshot
         if snap is not None and len(sod_errors) == 0 and signoff_valid:
             snap = {
@@ -806,7 +810,7 @@ with tab3:
 
         if snap is None:
             st.info(
-                "Configure parameters in Section B, enter valid role passwords, and click "
+                "Configure parameters in Section 1, enter valid role passwords, and click "
                 "**Generate Rule & Run 9-Transfer Sequence**."
             )
         else:
@@ -838,16 +842,16 @@ with tab3:
                 if st.session_state.nc25ol_handoff_visible:
                     st.code(json.dumps(h, indent=2), language="json")
                 else:
-                    st.info("Click **Generate NC25OL Bridge Handoff** in Section B to render the NC25OL Bridge payload.")
+                    st.info("Click **Generate NC25OL Bridge Handoff** in Section 1 to render the NC25OL Bridge payload.")
                     if st.button("Show NC25OL Bridge Handoff JSON", key="c_show_nc25ol"):
                         st.session_state.nc25ol_handoff_visible = True
                         st.rerun()
 
     with st.container(border=True):
-        st.markdown("### D. Sequential Transfer Suite (T1-T9) & Export Pack")
+        st.markdown("### 3. Sequential Transfer Suite (T1-T9) & Export Pack")
         snap = st.session_state.compiled_handoff_snapshot
         if snap is None:
-            st.info("Generate a rule in Section B first to run Transfers T1-T9.")
+            st.info("Generate a rule in Section 1 first to run Transfers T1-T9.")
         else:
             all_transfers = GBP_NINE_TRANSFERS + st.session_state.custom_transfers
             tx_results, tx_summary = evaluate_sequential_transfers(snap["bridge_handoff"], all_transfers)
