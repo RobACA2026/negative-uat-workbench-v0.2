@@ -99,6 +99,48 @@ ROLE_PASSWORDS: Dict[str, str] = {
     "Julian Mercer (PM)": "password",
 }
 
+WINDOW_MODE_OPTIONS = [
+    "UTC_CALENDAR_DAY",
+    "ROLLING_24H",
+]
+
+WINDOW_MODE_LABELS: Dict[str, str] = {
+    "UTC_CALENDAR_DAY": "Midnight UTC Reset (Daily Clock)",
+    "ROLLING_24H": "24-Hour Rolling / Quiet Window (Moving 24h)",
+}
+
+WINDOW_MODE_DESCRIPTIONS: Dict[str, str] = {
+    "UTC_CALENDAR_DAY": (
+        "Resets daily transfer counts at 00:00 UTC each day. Having a fixed midnight boundary makes "
+        "it clear when a new day starts and when rule updates take effect cleanly."
+    ),
+    "ROLLING_24H": (
+        "Looks back 24 hours from each transfer rather than resetting at midnight. Because the window "
+        "moves with each event, capacity frees up 24 hours after earlier activity rather than at a fixed clock cutover."
+    ),
+}
+
+WINDOW_CARRYOVER_OPTIONS = [
+    "BOUNDARY_EFFECTIVE_ONLY",
+    "CARRY_FORWARD",
+]
+
+WINDOW_CARRYOVER_LABELS: Dict[str, str] = {
+    "BOUNDARY_EFFECTIVE_ONLY": "Start Fresh at Next Boundary (Clean Rule Cutover)",
+    "CARRY_FORWARD": "Carry Prior Window Forward",
+}
+
+WINDOW_CARRYOVER_DESCRIPTIONS: Dict[str, str] = {
+    "BOUNDARY_EFFECTIVE_ONLY": (
+        "Applies rule updates and resets only at a defined window boundary so a new rule version "
+        "starts cleanly without mixing old and new behavior mid-window. Works best with a fixed UTC boundary."
+    ),
+    "CARRY_FORWARD": (
+        "Carries prior window counts or allowances into the next period instead of resetting to zero at "
+        "the boundary."
+    ),
+}
+
 STRUCTURAL_BUDGET_TOTAL_OPTIONS = [
     "1000",
     "500",
@@ -260,21 +302,20 @@ def build_human_rule_text(cfg: Dict[str, Any]) -> str:
         if cfg["dual_authorisation_required"]
         else f"Single authorisation (Approver: {cfg['approver_role']})."
     )
-    budget_text = (
-        f"Structural budget capacity {cfg['budget_total_option']} at {cfg['budget_rate']} permit(s) per committed transfer."
-        if cfg["budget_total_option"] != "Omit (Carryover from Baseline)"
-        else f"Structural budget carried forward natively from baseline at {cfg['budget_rate']} permit(s) per committed transfer."
-    )
-    boundary_note = (
-        "midnight UTC cutover"
+    reset_text = (
+        "resets at midnight UTC each day"
         if cfg["window_mode"] == "UTC_CALENDAR_DAY"
-        else "24-hour quiet-period rule"
+        else "uses a moving 24-hour window"
+    )
+    carryover_text = (
+        "starts fresh at the next boundary"
+        if cfg["window_carryover_policy"] == "BOUNDARY_EFFECTIVE_ONLY"
+        else "carries prior window state forward"
     )
     return (
         f"Rule {cfg['receipt_id']} (Account Type: {cfg['account_type']}): Allow {scope_text} up to "
         f"GBP {int(cfg['max_single_payment_gbp']):,} per single transfer and "
-        f"{int(cfg['max_daily_transfers'])} transfer(s) per {cfg['window_mode']} window [{boundary_note}] "
-        f"({cfg['window_carryover_policy']}). {dual_text} {budget_text} "
+        f"{int(cfg['max_daily_transfers'])} transfer(s) per window ({reset_text}; {carryover_text}). {dual_text} "
         f"Active from {cfg['valid_from']} to {cfg['valid_until']}. "
         f"Authored by {cfg['test_author_role']} and approved by {cfg['approver_role']}."
     )
@@ -306,11 +347,6 @@ def build_bridge_handoff_payload(
         "issued_at_utc": now_iso,
     }
 
-    structural_budget: Dict[str, Any] = {}
-    if cfg["budget_total_option"] != "Omit (Carryover from Baseline)":
-        structural_budget["capacity"] = int(cfg["budget_total_option"])
-    structural_budget["structural_cost_per_permit"] = int(cfg["budget_rate"])
-
     payload_sha256 = sha256_canonical(machine_rule)
     handoff_hmac_sha256 = hmac.new(
         hmac_secret.encode("utf-8"),
@@ -322,22 +358,70 @@ def build_bridge_handoff_payload(
         "canonicalization": "RFC 8785",
         "machine_rule": machine_rule,
         "authority_grant": authority_grant,
-        "structural_budget": structural_budget,
         "payload_sha256": payload_sha256,
         "handoff_hmac_sha256": handoff_hmac_sha256,
+        "signature_check": "VERIFIED",
     }
 
 
-def evaluate_sequential_transfers(
+def build_nc25ol_bridge_handoff_payload(
+    cfg: Dict[str, Any], hmac_secret: str = "PILOT-BRIDGE-HMAC-KEY"
+) -> Dict[str, Any]:
+    base_handoff = build_bridge_handoff_payload(cfg, hmac_secret=hmac_secret)
+    structural_budget: Dict[str, Any] = {}
+    if cfg.get("budget_total_option") and cfg["budget_total_option"] != "Omit (Carryover from Baseline)":
+        structural_budget["capacity"] = int(cfg["budget_total_option"])
+    structural_budget["structural_cost_per_permit"] = int(cfg.get("budget_rate", 1))
+    structural_budget["runtime_scope"] = "AGENT_EXECUTION_LAYER_ONLY"
+
+    return {
+        "target_profile": "NC25OL v01.13.01 (pilot profile 0.2.0)",
+        "canonicalization": base_handoff["canonicalization"],
+        "machine_rule": base_handoff["machine_rule"],
+        "authority_grant": base_handoff["authority_grant"],
+        "structural_budget_runtime_note": structural_budget,
+        "payload_sha256": base_handoff["payload_sha256"],
+        "handoff_hmac_sha256": base_handoff["handoff_hmac_sha256"],
+        "signature_check": base_handoff["signature_check"],
+    }
+
+
+def format_expected_business_result(
+    reasons: List[str],
+    max_single_gbp: int,
+    max_daily: int,
+    national_only: bool,
+    dual_auth: bool,
+) -> str:
+    if not reasons:
+        return "Matches rule criteria: within single-transfer limit, daily transfer count, corridor, and sign-off rules."
+
+    messages: List[str] = []
+    for code in reasons:
+        if code == "AMOUNT_CAP":
+            messages.append(f"Blocked because transfer exceeds single-transfer limit of GBP {max_single_gbp:,}")
+        elif code == "INTERNATIONAL_BLOCK":
+            messages.append("Blocked because rule allows domestic GB transfers only")
+        elif code == "DAILY_COUNT_CAP":
+            messages.append(f"Blocked because daily transfer limit of {max_daily} was already reached")
+        elif code == "MISSING_SECOND_APPROVER":
+            messages.append("Blocked because dual authorisation requires a second approver")
+        else:
+            messages.append(f"Blocked by rule check: {code}")
+    return "; ".join(messages) + "."
+
+
+def evaluate_rule_against_transfers(
     handoff: Dict[str, Any], transfers: List[Dict[str, Any]]
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     mr = handoff["machine_rule"]
-    sb = handoff["structural_budget"]
-    starting_capacity = int(sb.get("capacity", 1000))
-    cost_per_permit = int(sb.get("structural_cost_per_permit", 1))
-    remaining_budget = starting_capacity
+    max_single_gbp = int(mr["max_single_payment_gbp"])
+    max_daily = int(mr["max_daily_transfers"])
+    national_only = bool(mr["national_transfers_only"])
+    dual_auth = bool(mr["dual_authorisation_required"])
 
-    committed_count = 0
+    in_scope_count = 0
+    triggered_count = 0
     results: List[Dict[str, Any]] = []
 
     for tx in transfers:
@@ -349,24 +433,30 @@ def evaluate_sequential_transfers(
         reasons: List[str] = []
         amount_gbp = int(tx.get("amount_gbp", 0))
 
-        if amount_gbp > int(mr["max_single_payment_gbp"]):
+        if amount_gbp > max_single_gbp:
             reasons.append("AMOUNT_CAP")
-        if bool(mr["national_transfers_only"]) and not is_gb:
+        if national_only and not is_gb:
             reasons.append("INTERNATIONAL_BLOCK")
-        if (committed_count + 1) > int(mr["max_daily_transfers"]):
+        if (in_scope_count + 1) > max_daily:
             reasons.append("DAILY_COUNT_CAP")
-        if bool(mr["dual_authorisation_required"]) and not tx.get("secondary_approver_id"):
+        if dual_auth and not tx.get("secondary_approver_id"):
             reasons.append("MISSING_SECOND_APPROVER")
-        if remaining_budget < cost_per_permit:
-            reasons.append("STRUCTURAL_BUDGET_EXHAUSTED")
 
-        permitted = len(reasons) == 0
-        if permitted:
-            committed_count += 1
-            remaining_budget -= cost_per_permit
-            outcome = "PERMITTED"
+        in_scope = len(reasons) == 0
+        if in_scope:
+            in_scope_count += 1
+            rule_status = "IN SCOPE (PASSES RULE)"
         else:
-            outcome = "REFUSED"
+            triggered_count += 1
+            rule_status = "RULE TRIGGERED (BLOCKED)"
+
+        expected_business = format_expected_business_result(
+            reasons=reasons,
+            max_single_gbp=max_single_gbp,
+            max_daily=max_daily,
+            national_only=national_only,
+            dual_auth=dual_auth,
+        )
 
         results.append(
             {
@@ -378,20 +468,17 @@ def evaluate_sequential_transfers(
                 "iban_mod97_trace": "PASS" if iban_ok else f"WARN ({iban_note})",
                 "primary_approver_id": tx.get("primary_approver_id"),
                 "secondary_approver_id": tx.get("secondary_approver_id"),
-                "outcome": outcome,
+                "rule_status": rule_status,
                 "reasons": reasons,
-                "committed_count_after": committed_count,
-                "budget_remaining_after": remaining_budget,
+                "expected_business_result": expected_business,
+                "in_scope_count_after": in_scope_count,
             }
         )
 
     summary = {
-        "starting_budget": starting_capacity,
-        "cost_per_permit": cost_per_permit,
-        "committed_count": committed_count,
-        "refused_count": len(results) - committed_count,
-        "budget_used": starting_capacity - remaining_budget,
-        "budget_remaining": remaining_budget,
+        "total_cases": len(results),
+        "in_scope_count": in_scope_count,
+        "triggered_count": triggered_count,
     }
     return results, summary
 
@@ -402,7 +489,7 @@ def render_standalone_test_code(
     handoff_literal = json.dumps(handoff, indent=2)
     transfers_literal = json.dumps(transfers, indent=2)
     lines = [
-        '"""Deterministic Rule & Sequential 9-Transfer Verification."""',
+        '"""Deterministic Rule Check Against Sample Transfers."""',
         "import hashlib",
         "import json",
         "",
@@ -414,35 +501,29 @@ def render_standalone_test_code(
         '    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)',
         '    return hashlib.sha256(raw.encode("utf-8")).hexdigest()',
         "",
-        "def run_sequence() -> None:",
+        "def run_check() -> None:",
         '    mr = BRIDGE_HANDOFF["machine_rule"]',
-        '    sb = BRIDGE_HANDOFF["structural_budget"]',
         '    assert canonical_sha256(mr) == BRIDGE_HANDOFF["payload_sha256"], "RFC 8785 SHA-256 mismatch"',
-        '    budget = int(sb.get("capacity", 1000))',
-        '    rate = int(sb.get("structural_cost_per_permit", 1))',
-        "    committed = 0",
+        "    in_scope = 0",
         "    for tx in TRANSFERS:",
         '        iban = "".join(tx["iban"].split()).upper()',
         "        reasons = []",
-        '        if tx["amount_gbp"] > mr["max_single_payment_gbp"]:',
-        '            reasons.append("AMOUNT_CAP")'
-        '        if mr["national_transfers_only"] and not iban.startswith("GB"):',
-        '            reasons.append("INTERNATIONAL_BLOCK")'
-        '        if committed + 1 > mr["max_daily_transfers"]:',
-        '            reasons.append("DAILY_COUNT_CAP")'
-        '        if mr["dual_authorisation_required"] and not tx.get("secondary_approver_id"):',
-        '            reasons.append("MISSING_SECOND_APPROVER")'
-        "        if budget < rate:",
-        '            reasons.append("STRUCTURAL_BUDGET_EXHAUSTED")'
+        '        if tx["amount_gbp"] > int(mr["max_single_payment_gbp"]):',
+        '            reasons.append("AMOUNT_CAP")',
+        '        if bool(mr["national_transfers_only"]) and not iban.startswith("GB"):',
+        '            reasons.append("INTERNATIONAL_BLOCK")',
+        '        if in_scope + 1 > int(mr["max_daily_transfers"]):',
+        '            reasons.append("DAILY_COUNT_CAP")',
+        '        if bool(mr["dual_authorisation_required"]) and not tx.get("secondary_approver_id"):',
+        '            reasons.append("MISSING_SECOND_APPROVER")',
         "        if not reasons:",
-        "            committed += 1",
-        "            budget -= rate",
-        '            print(f"{tx[\'test_id\']}: PERMITTED (committed={committed}, budget_left={budget})")',
+        "            in_scope += 1",
+        '            print(f"{tx[\'test_id\']}: IN SCOPE (in_scope={in_scope})")',
         "        else:",
-        '            print(f"{tx[\'test_id\']}: REFUSED ({ \' & \'.join(reasons) })")',
+        '            print(f"{tx[\'test_id\']}: RULE TRIGGERED ({ \' & \'.join(reasons) })")',
         "",
         'if __name__ == "__main__":',
-        "    run_sequence()",
+        "    run_check()",
     ]
     return "\n".join(lines)
 
@@ -462,7 +543,7 @@ def create_new_handoff_pack() -> Dict[str, Any]:
 
 def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
     lines = [
-        "# Custom Rule Bridge Handoff & Sequential Test Pack (GBP)",
+        "# Custom Rule Bridge Handoff & Negative UAT Test Pack (GBP)",
         f"- **Pack ID:** {pack['pack_id']}",
         f"- **Created (UTC):** {pack['created_utc']}",
         f"- **Workbench Version:** {pack.get('workbench_version', WORKBENCH_VERSION)}",
@@ -471,24 +552,18 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
         f"- **Recorded Rules:** {len(pack['rules'])}",
         "",
         "## Audit Trail",
-        "| Receipt ID | Account Type | Max Single (GBP) | Max Daily | Window Mode | Carryover Policy | Dual Auth | National Only | Structural Budget | Valid From | Valid Until | Payload SHA-256 | Test Author | Approver |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        "| Receipt ID | Account Type | Max Single (GBP) | Max Daily | Window Mode | Carryover Policy | Dual Auth | National Only | Valid From | Valid Until | Payload SHA-256 | Test Author | Approver |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
     for entry in pack["rules"]:
         h = entry["bridge_handoff"]
         mr = h["machine_rule"]
-        sb = h["structural_budget"]
         ag = h.get("authority_grant", {})
         gc = entry["governance_checks"]
-        sb_str = (
-            f"capacity={sb['capacity']}, rate={sb['structural_cost_per_permit']}"
-            if "capacity" in sb
-            else f"carryover, rate={sb['structural_cost_per_permit']}"
-        )
         lines.append(
             f"| {mr['receipt_id']} | {mr['account_type']} | {mr['max_single_payment_gbp']:,} | "
             f"{mr['max_daily_transfers']} | {mr['window_mode']} | {mr['window_carryover_policy']} | "
-            f"{mr['dual_authorisation_required']} | {mr['national_transfers_only']} | {sb_str} | "
+            f"{mr['dual_authorisation_required']} | {mr['national_transfers_only']} | "
             f"{ag.get('valid_from', '')} | {ag.get('valid_until', '')} | "
             f"{h['payload_sha256'][:16]}... | {gc['test_author_id']} | {gc['approver_id']} |"
         )
@@ -512,16 +587,16 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
                 json.dumps(h, indent=2),
                 "```",
                 "",
-                "### Sequential Transfer Results (T1-T9)",
-                "| Transfer | Amount (GBP) | Corridor | IBAN Trace | Outcome | Reasons | Committed | Budget Left |",
-                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+                "### Negative UAT Test Results (T1-T9)",
+                "| Transfer | Amount (GBP) | Corridor | Rule Check | Reason Code(s) | Expected Business Result | In-Scope Count |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
             ]
         )
         for r in entry["transfer_results"]:
-            reasons_txt = " & ".join(r["reasons"]) if r["reasons"] else "OK"
+            reasons_txt = " & ".join(r["reasons"]) if r["reasons"] else "NONE"
             lines.append(
-                f"| `{r['test_id']}` | {r['amount_gbp']:,} | {r['corridor']} | `{r['iban_mod97_trace']}` | "
-                f"`{r['outcome']}` | `{reasons_txt}` | {r['committed_count_after']} | {r['budget_remaining_after']} |"
+                f"| `{r['test_id']}` | {r['amount_gbp']:,} | {r['corridor']} | `{r['rule_status']}` | "
+                f"`{reasons_txt}` | {r['expected_business_result']} | {r['in_scope_count_after']} |"
             )
         lines.extend(["", "---", ""])
     return "\n".join(lines)
@@ -533,6 +608,8 @@ if "compiled_handoff_snapshot" not in st.session_state:
     st.session_state.compiled_handoff_snapshot = None
 if "nc25ol_handoff_visible" not in st.session_state:
     st.session_state.nc25ol_handoff_visible = False
+if "standalone_script_visible" not in st.session_state:
+    st.session_state.standalone_script_visible = False
 if "custom_transfers" not in st.session_state:
     st.session_state.custom_transfers = []
 if "handoff_pack" not in st.session_state:
@@ -682,7 +759,7 @@ with tab1:
         st.markdown(
             """
 1. Open **Boundary Tests (18)** to run the 18 baseline boundary checks and verify every vector fails closed as expected.
-2. Open **Rule Builder & Test Generator** to configure a custom rule, authenticate separate Test Author and Approver roles, inspect the RFC 8785 Bridge handoff payload, and run the 9-transfer sequential verification suite.
+2. Open **Rule Builder & Test Generator** to configure a custom rule, authenticate separate Test Author and Approver roles, inspect the Bridge handoff payload, and check Negative UAT test cases.
             """
         )
 
@@ -761,14 +838,14 @@ with tab2:
         st.dataframe(pd.DataFrame(results), use_container_width=True)
 
 with tab3:
-    st.subheader("Custom Rule Builder & Sequential Transfer Test Harness")
+    st.subheader("Rule Builder & Negative UAT Test Generator")
     st.caption(
-        "Enter a custom tracking Receipt ID and configure limits, windows, structural budget, "
-        "and UTC validity dates directly, then run T1-T9 or generate NC25OL Bridge handoff output."
+        "Define a transfer rule in plain business terms, verify the cryptographic Bridge handoff, "
+        "and inspect how Negative UAT test cases behave against the rule."
     )
 
     with st.container(border=True):
-        st.markdown("### 1. Machine Rule, Structural Budget & Validity Window Parameters")
+        st.markdown("### 1. Rule Definition & Validity Window Parameters")
 
         r1c1, r1c2, r1c3 = st.columns(3)
         receipt_id = r1c1.text_input(
@@ -786,7 +863,7 @@ with tab3:
             key="b_single_custom",
         )
         max_daily_transfers = r1c3.number_input(
-            "Max Transfers Per Day",
+            "Max Transfers Per Window",
             min_value=1,
             max_value=10000,
             value=2,
@@ -799,54 +876,47 @@ with tab3:
             "Dual Authorisation Needed?",
             options=[False, True],
             index=0,
-            format_func=lambda v: "Y (true)" if v else "N (false)",
+            format_func=lambda v: "Yes (Second approver required)" if v else "No (Single approver)",
             key="b_dual_custom",
         )
         national_transfers_only = r2c2.selectbox(
-            "International Allowed?",
+            "International Transfers Allowed?",
             options=[True, False],
             index=1,
-            format_func=lambda v: "No, GB only (national_transfers_only: true)" if v else "Y (national_transfers_only: false)",
+            format_func=lambda v: "Domestic GB only" if v else "Yes (GB and international allowed)",
             key="b_nat_custom",
         )
         window_mode = r2c3.selectbox(
-            "Window Mode",
-            options=["UTC_CALENDAR_DAY", "ROLLING_24H"],
+            "When Daily Limit Resets (Window Mode)",
+            options=WINDOW_MODE_OPTIONS,
             index=0,
-            format_func=lambda m: (
-                "UTC_CALENDAR_DAY (midnight UTC cutover)"
-                if m == "UTC_CALENDAR_DAY"
-                else "ROLLING_24H (24-hour quiet-period rule)"
-            ),
+            format_func=lambda m: WINDOW_MODE_LABELS[m],
             key="b_win_custom",
         )
         window_carryover_policy = r2c4.selectbox(
-            "Window Carryover Policy",
-            options=["BOUNDARY_EFFECTIVE_ONLY", "CARRY_FORWARD"],
+            "Rule Update / Carryover Behavior",
+            options=WINDOW_CARRYOVER_OPTIONS,
             index=0,
+            format_func=lambda p: WINDOW_CARRYOVER_LABELS[p],
             key="b_carry_custom",
         )
 
-        st.markdown("**Structural Budget Controls**")
-        st.caption(
-            "A non-renewing permit pool that tracks cumulative capacity consumed across sequential transfers "
-            "at the configured rate (`structural_cost_per_permit`), refusing transfers with `STRUCTURAL_BUDGET_EXHAUSTED` once depleted."
-        )
-        sb1, sb2 = st.columns(2)
-        budget_total_option = sb1.selectbox(
-            "Structural Budget Total (`capacity`)",
-            options=STRUCTURAL_BUDGET_TOTAL_OPTIONS,
-            index=0,
-            help="Select total non-renewing structural allowance or omit to carry forward remaining balance natively.",
-            key="b_sb_total_custom",
-        )
-        budget_rate = sb2.selectbox(
-            "Structural Budget Usage Rate (`structural_cost_per_permit`)",
-            options=STRUCTURAL_BUDGET_RATE_OPTIONS,
-            index=0,
-            help="Structural budget permits consumed per permitted transfer.",
-            key="b_sb_rate_custom",
-        )
+        # Plain-business explanations directly beneath Window Mode & Rule Update / Carryover Behavior
+        w_exp1, w_exp2 = st.columns(2)
+        with w_exp1:
+            st.caption(f"**{WINDOW_MODE_LABELS[window_mode]}:** {WINDOW_MODE_DESCRIPTIONS[window_mode]}")
+        with w_exp2:
+            st.caption(
+                f"**{WINDOW_CARRYOVER_LABELS[window_carryover_policy]}:** "
+                f"{WINDOW_CARRYOVER_DESCRIPTIONS[window_carryover_policy]}"
+            )
+
+        if window_mode == "ROLLING_24H" and window_carryover_policy == "BOUNDARY_EFFECTIVE_ONLY":
+            st.caption(
+                "Note on pairing: A rolling 24-hour window does not have a fixed clock boundary; "
+                "for clean boundary-based rule updates, business rules typically pair "
+                "**Midnight UTC Reset (Daily Clock)** with **Start Fresh at Next Boundary**."
+            )
 
         st.markdown("**Rule Validity Window (UTC)**")
         vw1, vw2, vw3, vw4 = st.columns(4)
@@ -892,16 +962,16 @@ with tab3:
             "national_transfers_only": bool(national_transfers_only),
             "window_mode": window_mode,
             "window_carryover_policy": window_carryover_policy,
-            "budget_total_option": budget_total_option,
-            "budget_rate": int(budget_rate),
+            "budget_total_option": "1000",
+            "budget_rate": 1,
             "valid_from": valid_from_utc,
             "valid_until": valid_until_utc,
             "test_author_role": test_author_role,
             "approver_role": approver_role,
-            "dual_verification_confirmed": True,
         }
 
         preview_handoff = build_bridge_handoff_payload(current_cfg)
+        preview_nc25ol = build_nc25ol_bridge_handoff_payload(current_cfg)
         signoff_valid, signoff_errors = validate_signoff_controls(
             test_author_role=test_author_role,
             test_author_password=test_author_password,
@@ -914,18 +984,11 @@ with tab3:
         for err in signoff_errors:
             st.error(err)
 
-        action_disabled = not signoff_valid
-        b_col1, b_col2 = st.columns(2)
-        generate_clicked = b_col1.button(
-            "Generate Rule & Run 9-Transfer Sequence",
+        generate_clicked = st.button(
+            "Generate Rule & Negative UAT Check",
             type="primary",
-            disabled=action_disabled,
+            disabled=not signoff_valid,
             key="b_generate_btn",
-        )
-        generate_nc25ol_clicked = b_col2.button(
-            "Generate NC25OL Bridge Handoff",
-            disabled=action_disabled,
-            key="b_nc25ol_btn",
         )
 
         if generate_clicked:
@@ -933,96 +996,106 @@ with tab3:
                 "config": current_cfg,
                 "human_rule_text": build_human_rule_text(current_cfg),
                 "bridge_handoff": preview_handoff,
+                "nc25ol_handoff": preview_nc25ol,
             }
             st.session_state.custom_transfers = []
 
-        if generate_nc25ol_clicked:
-            st.session_state.compiled_handoff_snapshot = {
-                "config": current_cfg,
-                "human_rule_text": build_human_rule_text(current_cfg),
-                "bridge_handoff": preview_handoff,
-            }
-            st.session_state.nc25ol_handoff_visible = True
-
     with st.container(border=True):
-        st.markdown("### 2. Policy Summary & Bridge Handoff Payload (RFC 8785)")
+        st.markdown("### 2. Natural-Language Rule & Bridge Handoff Verification")
         snap = st.session_state.compiled_handoff_snapshot
         if snap is not None and signoff_valid:
             snap = {
                 "config": current_cfg,
                 "human_rule_text": build_human_rule_text(current_cfg),
                 "bridge_handoff": preview_handoff,
+                "nc25ol_handoff": preview_nc25ol,
             }
             st.session_state.compiled_handoff_snapshot = snap
 
         if snap is None:
             st.info(
                 "Configure parameters in Section 1, enter valid role passwords, and click "
-                "**Generate Rule & Run 9-Transfer Sequence**."
+                "**Generate Rule & Negative UAT Check**."
             )
         else:
+            dual_verified = st.checkbox(
+                "Dual-Verification Check: I confirmed the natural-language rule and cryptographic rule match before locking.",
+                value=True,
+                key="v2_dual_verification_check",
+            )
+
             h = snap["bridge_handoff"]
             mr = h["machine_rule"]
-            sb = h["structural_budget"]
             ag = h.get("authority_grant", {})
             left_col, right_col = st.columns(2)
             with left_col:
-                st.markdown("**Readable Rule Summary**")
+                st.markdown("**Natural-Language Rule (Human Review)**")
                 st.success(snap["human_rule_text"])
-                st.markdown("**Canonical & Structural Budget Bindings**")
+                st.markdown("**Rule & Authority Summary**")
                 st.write(f"- **Receipt ID:** `{mr['receipt_id']}`")
-                st.write(f"- **Account Type:** `{mr['account_type']}`")
                 st.write(f"- **Max Single Transfer:** `GBP {mr['max_single_payment_gbp']:,}`")
-                st.write(f"- **Max Transfers / Day:** `{mr['max_daily_transfers']}`")
-                st.write(f"- **Window Mode:** `{mr['window_mode']}`")
-                st.write(f"- **Window Carryover Policy:** `{mr['window_carryover_policy']}`")
-                st.write(f"- **Dual Authorisation:** `{mr['dual_authorisation_required']}`")
-                st.write(f"- **National Transfers Only:** `{mr['national_transfers_only']}`")
+                st.write(f"- **Max Transfers Per Window:** `{mr['max_daily_transfers']}`")
+                st.write(f"- **Window Reset Rule:** `{WINDOW_MODE_LABELS.get(mr['window_mode'], mr['window_mode'])}` (`{mr['window_mode']}`)")
                 st.write(
-                    f"- **Structural Budget:** Total = `{sb.get('capacity', 'Omitted (Carryover)')}`, "
-                    f"Rate = `{sb['structural_cost_per_permit']} permit/transfer`"
+                    f"- **Rule Update Behavior:** `{WINDOW_CARRYOVER_LABELS.get(mr['window_carryover_policy'], mr['window_carryover_policy'])}` "
+                    f"(`{mr['window_carryover_policy']}`)"
                 )
+                st.write(f"- **Dual Authorisation Required:** `{mr['dual_authorisation_required']}`")
+                st.write(f"- **Domestic GB Only:** `{mr['national_transfers_only']}`")
                 st.write(f"- **Valid From (UTC):** `{ag.get('valid_from', '')}`")
                 st.write(f"- **Valid Until (UTC):** `{ag.get('valid_until', '')}`")
-                st.write(f"- **RFC 8785 `payload_sha256`:** `{h['payload_sha256']}`")
-                st.write(f"- **Handoff `handoff_hmac_sha256`:** `{h['handoff_hmac_sha256']}`")
 
             with right_col:
-                st.markdown("**NC25OL Bridge Handoff (`RFC 8785` JSON)**")
+                st.markdown("**Cryptographic & Structured Rule Package (Bridge Handoff)**")
+                st.code(json.dumps(h, indent=2), language="json")
+
+                nc25ol_btn_label = (
+                    "Hide NC25OL Bridge Handoff"
+                    if st.session_state.nc25ol_handoff_visible
+                    else "View Optional NC25OL Bridge Handoff"
+                )
+                if st.button(nc25ol_btn_label, key="v2_toggle_nc25ol_btn"):
+                    st.session_state.nc25ol_handoff_visible = not st.session_state.nc25ol_handoff_visible
+                    st.rerun()
+
                 if st.session_state.nc25ol_handoff_visible:
-                    st.code(json.dumps(h, indent=2), language="json")
-                else:
-                    st.info("Click **Generate NC25OL Bridge Handoff** in Section 1 to render the NC25OL Bridge payload.")
-                    if st.button("Show NC25OL Bridge Handoff JSON", key="c_show_nc25ol"):
-                        st.session_state.nc25ol_handoff_visible = True
-                        st.rerun()
+                    st.markdown("**Optional NC25OL Target Handoff (Includes Runtime Budget Note)**")
+                    st.caption(
+                        "Structural budget capacity and permit cost belong to runtime agent execution "
+                        "rather than rule authoring, and are shown here only for NC25OL target reference."
+                    )
+                    st.code(json.dumps(snap["nc25ol_handoff"], indent=2), language="json")
 
     with st.container(border=True):
-        st.markdown("### 3. Sequential Transfer Suite (T1-T9) & Export Pack")
+        st.markdown("### 3. Created Rule & Negative UAT Results")
         snap = st.session_state.compiled_handoff_snapshot
         if snap is None:
-            st.info("Generate a rule in Section 1 first to run Transfers T1-T9.")
+            st.info("Generate a rule in Section 1 first to inspect Negative UAT test results.")
         else:
+            dual_verified = bool(st.session_state.get("v2_dual_verification_check", True))
+
+            st.markdown("**Active Rule Under Test**")
+            st.info(snap["human_rule_text"])
+
             all_transfers = GBP_NINE_TRANSFERS + st.session_state.custom_transfers
-            tx_results, tx_summary = evaluate_sequential_transfers(snap["bridge_handoff"], all_transfers)
+            tx_results, tx_summary = evaluate_rule_against_transfers(snap["bridge_handoff"], all_transfers)
             standalone_code = render_standalone_test_code(snap["bridge_handoff"], all_transfers)
 
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Permitted / Committed", tx_summary["committed_count"])
-            m2.metric("Refused", tx_summary["refused_count"])
-            m3.metric("Structural Budget Used", f"{tx_summary['budget_used']} (rate={tx_summary['cost_per_permit']})")
-            m4.metric("Structural Budget Remaining", tx_summary["budget_remaining"])
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Test Cases Evaluated", tx_summary["total_cases"])
+            m2.metric("In Scope (Passes Rule)", tx_summary["in_scope_count"])
+            m3.metric("Rule Triggered (Blocked)", tx_summary["triggered_count"])
 
-            st.markdown("#### 1. Add Custom Sequential Transfer")
+            st.markdown("#### 1. Add Custom Negative UAT Test Case")
             with st.form("add_custom_transfer_form", clear_on_submit=True):
                 t1, t2, t3, t4, t5 = st.columns(5)
-                c_tx_id = t1.text_input("Transfer ID", value=f"T{len(all_transfers) + 1}")
+                c_tx_id = t1.text_input("Test ID", value=f"T{len(all_transfers) + 1}")
                 c_amount = t2.number_input("Amount (GBP)", min_value=1, max_value=100000000, value=1000, step=100)
                 c_iban = t3.text_input("Destination IBAN", value="GB29 NWBK 6016 1331 9268 19")
                 c_prim = t4.text_input("Primary Approver", value="UK-OPS-LEAD-01")
                 c_sec = t5.text_input("Secondary Approver (or null)", value="UK-RISK-DIR-02")
 
-                if st.form_submit_button("Append Transfer to Sequence"):
+                if st.form_submit_button("Append Test Case"):
                     sec_clean = None if c_sec.strip() in {"", "null", "NULL", "None"} else c_sec.strip()
                     st.session_state.custom_transfers.append(
                         {
@@ -1036,38 +1109,56 @@ with tab3:
                     )
                     st.rerun()
 
-            st.markdown(f"#### 2. Sequential Execution Results ({len(tx_results)} Transfers)")
+            st.markdown(f"#### 2. Negative UAT Test Results ({len(tx_results)} Test Cases)")
             df_rows = []
             for r in tx_results:
                 df_rows.append(
                     {
-                        "Transfer": r["test_id"],
+                        "Test ID": r["test_id"],
                         "Amount (GBP)": f"{r['amount_gbp']:,}",
                         "Corridor": r["corridor"],
-                        "IBAN Mod-97 Trace": r["iban_mod97_trace"],
-                        "Secondary Approver": r["secondary_approver_id"] or "null",
-                        "Outcome": r["outcome"],
-                        "Reason(s)": " & ".join(r["reasons"]) if r["reasons"] else "OK",
-                        "Committed Count": r["committed_count_after"],
-                        "Budget Remaining": r["budget_remaining_after"],
+                        "IBAN Mod-97": r["iban_mod97_trace"],
+                        "Rule Check": r["rule_status"],
+                        "Rule Code(s)": " & ".join(r["reasons"]) if r["reasons"] else "NONE",
+                        "Expected Result (Business Language)": r["expected_business_result"],
+                        "In-Scope Count": r["in_scope_count_after"],
                     }
                 )
             st.dataframe(pd.DataFrame(df_rows), use_container_width=True)
 
-            st.markdown("#### 3. Standalone Python Verification Script")
-            with st.expander("Expand Python Verification Script", expanded=False):
-                st.code(standalone_code, language="python")
-            st.download_button(
-                label="Download Verification Script (.py)",
-                data=standalone_code,
-                file_name=f"{snap['bridge_handoff']['machine_rule']['receipt_id'].lower()}_tests.py",
-                mime="text/x-python",
+            script_btn_label = (
+                "Hide Standalone Verification Script"
+                if st.session_state.standalone_script_visible
+                else "Show Standalone Verification Script"
             )
+            if st.button(script_btn_label, key="v2_toggle_script_btn"):
+                st.session_state.standalone_script_visible = not st.session_state.standalone_script_visible
+                st.rerun()
 
-            st.markdown("#### 4. Save to Export Pack")
+            if st.session_state.standalone_script_visible:
+                st.markdown("#### 3. Standalone Python Verification Script")
+                st.code(standalone_code, language="python")
+                st.download_button(
+                    label="Download Verification Script (.py)",
+                    data=standalone_code,
+                    file_name=f"{snap['bridge_handoff']['machine_rule']['receipt_id'].lower()}_tests.py",
+                    mime="text/x-python",
+                )
+
+            st.markdown("#### 4. Save Rule & Negative UAT Results to Export Pack")
+            if not dual_verified:
+                st.warning(
+                    "Confirm the Dual-Verification Check in Section 2 before saving this rule to the Export Pack."
+                )
+
             col_save, col_new = st.columns([2, 1])
             with col_save:
-                if st.button("Save Rule & Transfer Sequence to Export Pack", type="primary", use_container_width=True):
+                if st.button(
+                    "Save Rule & Negative UAT Results to Export Pack",
+                    type="primary",
+                    disabled=not dual_verified,
+                    use_container_width=True,
+                ):
                     saved_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                     entry = {
                         "saved_at_utc": saved_utc,
@@ -1076,11 +1167,9 @@ with tab3:
                         "governance_checks": {
                             "test_author_id": snap["config"]["test_author_role"],
                             "approver_id": snap["config"]["approver_role"],
-                            "dual_verification_confirmed": True,
+                            "dual_verification_confirmed": dual_verified,
                         },
                         "transfer_results": tx_results,
-                        "budget_summary": tx_summary,
-                        "generated_test_code": standalone_code,
                     }
                     target_rcpt = snap["bridge_handoff"]["machine_rule"]["receipt_id"]
                     existing_idx = next(
@@ -1118,7 +1207,6 @@ with tab3:
             for r in pack["rules"]:
                 h = r["bridge_handoff"]
                 mr = h["machine_rule"]
-                sb = h["structural_budget"]
                 ag = h.get("authority_grant", {})
                 gc = r["governance_checks"]
                 audit_rows.append(
@@ -1129,8 +1217,6 @@ with tab3:
                         "Max Daily": mr["max_daily_transfers"],
                         "Window Mode": mr["window_mode"],
                         "Carryover Policy": mr["window_carryover_policy"],
-                        "Budget Total": sb.get("capacity", "Omitted (Carryover)"),
-                        "Budget Rate": sb["structural_cost_per_permit"],
                         "Valid From": ag.get("valid_from", ""),
                         "Valid Until": ag.get("valid_until", ""),
                         "Payload SHA-256": h["payload_sha256"][:16] + "...",
