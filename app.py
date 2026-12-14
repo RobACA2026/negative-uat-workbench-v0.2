@@ -19,9 +19,72 @@ WORKBENCH_VERSION = "negative-uat-workbench-v0.2"
 SOURCE_REPO_REF = "Mippob/pilot-gbp"
 
 st.set_page_config(
-    page_title="Rule & Boundary Test Workbench",
+    page_title="Negative UAT Workbench",
     layout="wide",
 )
+
+# Item 02: Constrain maximum content width so wide monitors remain comfortable to scan
+st.markdown(
+    """
+    <style>
+    .block-container {
+        max-width: 1240px;
+        padding-top: 2rem;
+        padding-bottom: 3rem;
+        margin: 0 auto;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+ARCHITECTURE_NODES: Dict[str, Dict[str, str]] = {
+    "1. Cognitive Mirror": {
+        "layer": "Personal Exploratory Plane",
+        "authority": "Zero operational authority or execution access.",
+        "function": (
+            "An isolated workspace where ideas are mapped and stress-tested through structured "
+            "deliberation before exporting a privacy-first Protocol Completion Receipt."
+        ),
+        "guardrail": "No enterprise credentials, no live API calls, and no ability to mutate production state.",
+    },
+    "2. Cryptographic Handoff": {
+        "layer": "Structural Boundary 1 (Protocol Completion Receipt)",
+        "authority": "Verified intake gate between personal exploration and enterprise governance.",
+        "function": (
+            "Connects personal exploration to enterprise governance using a signed receipt that "
+            "attests to protocol steps, schema choices, and content integrity without exposing raw private notes."
+        ),
+        "guardrail": "Verifies structural completion and schema format; rejects malformed or unverified intake payloads.",
+    },
+    "3. The Bridge": {
+        "layer": "Enterprise Governance Plane",
+        "authority": "Policy drafting, dual-role sign-off, and Negative UAT verification only.",
+        "function": (
+            "A structured workspace where authorized teams review incoming receipts, map proposals "
+            "to policy, define rule thresholds, and record formal human sign-off before promotion."
+        ),
+        "guardrail": "The Bridge prepares and verifies packages; it does not issue live execution permits.",
+    },
+    "4. Promotion Boundary": {
+        "layer": "Structural Boundary 2 (Promotion Gate)",
+        "authority": "Deterministic admission gate enforcing RFC 8785 canonicalization and HMAC integrity.",
+        "function": (
+            "Sits between The Bridge and The Ledger so no rule or strategy reaches execution "
+            "without an approved decision package, verified authority, and clear output verification rules."
+        ),
+        "guardrail": "Fails closed on missing dual sign-off, expired validity windows, or hash/HMAC mismatch.",
+    },
+    "5. The Ledger": {
+        "layer": "Execution Plane (NC2.5 Deterministic Engine)",
+        "authority": "Deterministic rule evaluation and hash-chained audit logging.",
+        "function": (
+            "A deterministic evaluation and enforcement engine backed by state-safety checks "
+            "for single-use permits, nonces, and replay protection."
+        ),
+        "guardrail": "Enforces declared limits and refuses any out-of-bounds action with explicit reason codes.",
+    },
+}
 
 ROLE_OPTIONS = [
     "Elena Vance (Risk)",
@@ -450,507 +513,4 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
                 json.dumps(h, indent=2),
                 "```",
                 "",
-                "### Sequential Transfer Results (T1-T9)",
-                "| Transfer | Amount (GBP) | Corridor | IBAN Trace | Outcome | Reasons | Committed | Budget Left |",
-                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
-            ]
-        )
-        for r in entry["transfer_results"]:
-            reasons_txt = " & ".join(r["reasons"]) if r["reasons"] else "OK"
-            lines.append(
-                f"| `{r['test_id']}` | {r['amount_gbp']:,} | {r['corridor']} | `{r['iban_mod97_trace']}` | "
-                f"`{r['outcome']}` | `{reasons_txt}` | {r['committed_count_after']} | {r['budget_remaining_after']} |"
-            )
-        lines.extend(["", "---", ""])
-    return "\n".join(lines)
-
-
-if "engine" not in st.session_state:
-    st.session_state.engine = GovernanceEngine()
-if "compiled_handoff_snapshot" not in st.session_state:
-    st.session_state.compiled_handoff_snapshot = None
-if "nc25ol_handoff_visible" not in st.session_state:
-    st.session_state.nc25ol_handoff_visible = False
-if "custom_transfers" not in st.session_state:
-    st.session_state.custom_transfers = []
-if "handoff_pack" not in st.session_state:
-    st.session_state.handoff_pack = create_new_handoff_pack()
-if "pack_reset_notice" not in st.session_state:
-    st.session_state.pack_reset_notice = None
-
-engine = st.session_state.engine
-
-st.title("Rule & Boundary Test Workbench")
-st.caption(
-    f"Version: {WORKBENCH_VERSION} | Reference Artifacts: {SOURCE_REPO_REF} | "
-    "Custom Rule & Boundary Harness (RFC 8785 Canonicalization & Sequential Transfer Runner)"
-)
-
-tab1, tab2, tab3 = st.tabs(
-    [
-        "Overview",
-        "Boundary Tests (18)",
-        "Rule Builder & Test Generator",
-    ]
-)
-
-with tab1:
-    st.subheader("Custom Rule Builder & Bridge Handoff Verification")
-    chain_valid, _ = engine.ledger.verify_chain(engine.ledger.records)
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Deterministic Boundary Vectors", "18 / 18")
-    c2.metric("Shadow Simulation Status", "PASS" if os.path.exists("shadow_48h_report.json") else "READY")
-    c3.metric("Ledger Chain Integrity", "VERIFIED" if chain_valid else "BROKEN")
-
-    st.markdown(
-        f"""
-This workbench (`{WORKBENCH_VERSION}`) lets you define custom transfer rules, inspect live RFC 8785 Bridge handoff payloads,
-and run sequential 9-transfer tests (`T1-T9`) aligned with `{SOURCE_REPO_REF}`:
-
-1. **Direct Custom Rule Configuration:** Configure transfer limits, corridor scope, window mode, carryover policy, structural budget, and validity window parameters directly, using custom tracking Receipt IDs and a flexible string `account_type` (defaulting to `"CUSTOM"`).
-2. **On-Demand NC25OL Bridge Handoff:** Generates the RFC 8785 payload (`machine_rule`, `authority_grant`, `structural_budget`, `payload_sha256`, and `handoff_hmac_sha256`) only after window and carryover settings are applied.
-3. **Sequential Transfer Suite (T1-T9) & Multi-Reason Refusals:** Runs transfers sequentially within a single window, increments daily counts only on permitted transfers, and surfaces every applicable refusal reason simultaneously.
-        """
-    )
-
-    if os.path.exists("shadow_48h_report.json"):
-        with st.expander("Latest 48-Hour Shadow Run Evidence", expanded=False):
-            st.json(load_json_if_exists("shadow_48h_report.json"))
-
-with tab2:
-    st.subheader("18 Deterministic Boundary Tests (Governance Engine)")
-    if st.button("Run All 18 Boundary Tests"):
-        engine.reset_state()
-        vectors = build_uat_vectors()
-        results = []
-        for vec in vectors:
-            case_id = vec["case_id"]
-            prong = vec["prong"]
-            expected_decision = vec["expected_decision"]
-            expected_reason = vec["expected_reason_code"]
-
-            if prong == "PRONG_1":
-                res = engine.evaluate_prong_1(
-                    vector_id=case_id,
-                    payload=vec.get("payload", {}),
-                    seed_used_nonces=vec.get("seed_used_nonces"),
-                )
-            else:
-                res = engine.evaluate_prong_2(
-                    scenario_id=case_id,
-                    failure_class=vec.get("failure_class", ""),
-                    preconditions=vec.get("preconditions", {}),
-                    injected_fault=vec.get("injected_fault", {}),
-                )
-
-            actual_decision = res.get("decision", "UNKNOWN")
-            actual_reason = res.get("reason_code", "")
-            matched = actual_decision == expected_decision and actual_reason == expected_reason
-            results.append(
-                {
-                    "Case ID": case_id,
-                    "Prong": prong,
-                    "Expected Decision": expected_decision,
-                    "Actual Decision": actual_decision,
-                    "Expected Reason": expected_reason,
-                    "Actual Reason": actual_reason,
-                    "Match": "PASS" if matched else "FAIL",
-                }
-            )
-        st.dataframe(pd.DataFrame(results), use_container_width=True)
-
-with tab3:
-    st.subheader("Custom Rule Builder & Sequential Transfer Test Harness")
-    st.caption(
-        "Enter a custom tracking Receipt ID and configure limits, windows, structural budget, "
-        "and UTC validity dates directly, then run T1-T9 or generate NC25OL Bridge handoff output."
-    )
-
-    with st.container(border=True):
-        st.markdown("### 1. Machine Rule, Structural Budget & Validity Window Parameters")
-
-        r1c1, r1c2, r1c3 = st.columns(3)
-        receipt_id = r1c1.text_input(
-            "Receipt ID (Custom Tracking Code)",
-            value="RCPT-CUSTOM-GBP-001",
-            help="Enter a custom tracking code to distinguish this rule run in logs and Export Packs.",
-            key="b_receipt_custom",
-        )
-        max_single_payment_gbp = r1c2.number_input(
-            "Max Single Transfer (GBP)",
-            min_value=1,
-            max_value=100000000,
-            value=5000,
-            step=500,
-            key="b_single_custom",
-        )
-        max_daily_transfers = r1c3.number_input(
-            "Max Transfers Per Day",
-            min_value=1,
-            max_value=10000,
-            value=2,
-            step=1,
-            key="b_daily_custom",
-        )
-
-        r2c1, r2c2, r2c3, r2c4 = st.columns(4)
-        dual_authorisation_required = r2c1.selectbox(
-            "Dual Authorisation Needed?",
-            options=[False, True],
-            index=0,
-            format_func=lambda v: "Y (true)" if v else "N (false)",
-            key="b_dual_custom",
-        )
-        national_transfers_only = r2c2.selectbox(
-            "International Allowed?",
-            options=[True, False],
-            index=1,
-            format_func=lambda v: "No, GB only (national_transfers_only: true)" if v else "Y (national_transfers_only: false)",
-            key="b_nat_custom",
-        )
-        window_mode = r2c3.selectbox(
-            "Window Mode",
-            options=["UTC_CALENDAR_DAY", "ROLLING_24H"],
-            index=0,
-            format_func=lambda m: (
-                "UTC_CALENDAR_DAY (midnight UTC cutover)"
-                if m == "UTC_CALENDAR_DAY"
-                else "ROLLING_24H (24-hour quiet-period rule)"
-            ),
-            key="b_win_custom",
-        )
-        window_carryover_policy = r2c4.selectbox(
-            "Window Carryover Policy",
-            options=["BOUNDARY_EFFECTIVE_ONLY", "CARRY_FORWARD"],
-            index=0,
-            key="b_carry_custom",
-        )
-
-        st.markdown("**Structural Budget Controls**")
-        st.caption(
-            "A non-renewing permit pool that tracks cumulative capacity consumed across sequential transfers "
-            "at the configured rate (`structural_cost_per_permit`), refusing transfers with `STRUCTURAL_BUDGET_EXHAUSTED` once depleted."
-        )
-        sb1, sb2 = st.columns(2)
-        budget_total_option = sb1.selectbox(
-            "Structural Budget Total (`capacity`)",
-            options=STRUCTURAL_BUDGET_TOTAL_OPTIONS,
-            index=0,
-            help="Select total non-renewing structural allowance or omit to carry forward remaining balance natively.",
-            key="b_sb_total_custom",
-        )
-        budget_rate = sb2.selectbox(
-            "Structural Budget Usage Rate (`structural_cost_per_permit`)",
-            options=STRUCTURAL_BUDGET_RATE_OPTIONS,
-            index=0,
-            help="Structural budget permits consumed per permitted transfer.",
-            key="b_sb_rate_custom",
-        )
-
-        st.markdown("**Rule Validity Window (UTC)**")
-        vw1, vw2, vw3, vw4 = st.columns(4)
-        valid_from_date = vw1.date_input(
-            "Valid From Date (UTC)",
-            value=date(2026, 12, 11),
-            key="b_from_date",
-        )
-        valid_from_time = vw2.selectbox(
-            "Valid From Time (UTC)",
-            options=UTC_TIME_OPTIONS,
-            index=0,
-            key="b_from_time",
-        )
-        valid_until_date = vw3.date_input(
-            "Valid Until Date (UTC)",
-            value=date(2026, 12, 31),
-            key="b_until_date",
-        )
-        valid_until_time = vw4.selectbox(
-            "Valid Until Time (UTC)",
-            options=UTC_TIME_OPTIONS,
-            index=len(UTC_TIME_OPTIONS) - 1,
-            key="b_until_time",
-        )
-
-        valid_from_utc = format_utc_timestamp(valid_from_date, valid_from_time)
-        valid_until_utc = format_utc_timestamp(valid_until_date, valid_until_time)
-
-        st.markdown("**Workbench Sign-Off Controls**")
-        s1, s2, s3, s4 = st.columns(4)
-        test_author_role = s1.selectbox("Test Author ID", options=ROLE_OPTIONS, index=0, key="b_author")
-        test_author_password = s2.text_input("Test Author Password", type="password", value="", key="b_author_pw")
-        approver_role = s3.selectbox("Approver ID", options=ROLE_OPTIONS, index=1, key="b_approver")
-        approver_password = s4.text_input("Approver Password", type="password", value="", key="b_approver_pw")
-
-        current_cfg = {
-            "receipt_id": receipt_id,
-            "account_type": "CUSTOM",
-            "max_single_payment_gbp": int(max_single_payment_gbp),
-            "max_daily_transfers": int(max_daily_transfers),
-            "dual_authorisation_required": bool(dual_authorisation_required),
-            "national_transfers_only": bool(national_transfers_only),
-            "window_mode": window_mode,
-            "window_carryover_policy": window_carryover_policy,
-            "budget_total_option": budget_total_option,
-            "budget_rate": int(budget_rate),
-            "valid_from": valid_from_utc,
-            "valid_until": valid_until_utc,
-            "test_author_role": test_author_role,
-            "approver_role": approver_role,
-            "dual_verification_confirmed": True,
-        }
-
-        preview_handoff = build_bridge_handoff_payload(current_cfg)
-        signoff_valid, signoff_errors = validate_signoff_controls(
-            test_author_role=test_author_role,
-            test_author_password=test_author_password,
-            approver_role=approver_role,
-            approver_password=approver_password,
-            valid_from_utc=valid_from_utc,
-            valid_until_utc=valid_until_utc,
-        )
-
-        for err in signoff_errors:
-            st.error(err)
-
-        action_disabled = not signoff_valid
-        b_col1, b_col2 = st.columns(2)
-        generate_clicked = b_col1.button(
-            "Generate Rule & Run 9-Transfer Sequence",
-            type="primary",
-            disabled=action_disabled,
-            key="b_generate_btn",
-        )
-        generate_nc25ol_clicked = b_col2.button(
-            "Generate NC25OL Bridge Handoff",
-            disabled=action_disabled,
-            key="b_nc25ol_btn",
-        )
-
-        if generate_clicked:
-            st.session_state.compiled_handoff_snapshot = {
-                "config": current_cfg,
-                "human_rule_text": build_human_rule_text(current_cfg),
-                "bridge_handoff": preview_handoff,
-            }
-            st.session_state.custom_transfers = []
-
-        if generate_nc25ol_clicked:
-            st.session_state.compiled_handoff_snapshot = {
-                "config": current_cfg,
-                "human_rule_text": build_human_rule_text(current_cfg),
-                "bridge_handoff": preview_handoff,
-            }
-            st.session_state.nc25ol_handoff_visible = True
-
-    with st.container(border=True):
-        st.markdown("### 2. Policy Summary & Bridge Handoff Payload (RFC 8785)")
-        snap = st.session_state.compiled_handoff_snapshot
-        if snap is not None and signoff_valid:
-            snap = {
-                "config": current_cfg,
-                "human_rule_text": build_human_rule_text(current_cfg),
-                "bridge_handoff": preview_handoff,
-            }
-            st.session_state.compiled_handoff_snapshot = snap
-
-        if snap is None:
-            st.info(
-                "Configure parameters in Section 1, enter valid role passwords, and click "
-                "**Generate Rule & Run 9-Transfer Sequence**."
-            )
-        else:
-            h = snap["bridge_handoff"]
-            mr = h["machine_rule"]
-            sb = h["structural_budget"]
-            ag = h.get("authority_grant", {})
-            left_col, right_col = st.columns(2)
-            with left_col:
-                st.markdown("**Readable Rule Summary**")
-                st.success(snap["human_rule_text"])
-                st.markdown("**Canonical & Structural Budget Bindings**")
-                st.write(f"- **Receipt ID:** `{mr['receipt_id']}`")
-                st.write(f"- **Account Type:** `{mr['account_type']}`")
-                st.write(f"- **Max Single Transfer:** `GBP {mr['max_single_payment_gbp']:,}`")
-                st.write(f"- **Max Transfers / Day:** `{mr['max_daily_transfers']}`")
-                st.write(f"- **Window Mode:** `{mr['window_mode']}`")
-                st.write(f"- **Window Carryover Policy:** `{mr['window_carryover_policy']}`")
-                st.write(f"- **Dual Authorisation:** `{mr['dual_authorisation_required']}`")
-                st.write(f"- **National Transfers Only:** `{mr['national_transfers_only']}`")
-                st.write(
-                    f"- **Structural Budget:** Total = `{sb.get('capacity', 'Omitted (Carryover)')}`, "
-                    f"Rate = `{sb['structural_cost_per_permit']} permit/transfer`"
-                )
-                st.write(f"- **Valid From (UTC):** `{ag.get('valid_from', '')}`")
-                st.write(f"- **Valid Until (UTC):** `{ag.get('valid_until', '')}`")
-                st.write(f"- **RFC 8785 `payload_sha256`:** `{h['payload_sha256']}`")
-                st.write(f"- **Handoff `handoff_hmac_sha256`:** `{h['handoff_hmac_sha256']}`")
-
-            with right_col:
-                st.markdown("**NC25OL Bridge Handoff (`RFC 8785` JSON)**")
-                if st.session_state.nc25ol_handoff_visible:
-                    st.code(json.dumps(h, indent=2), language="json")
-                else:
-                    st.info("Click **Generate NC25OL Bridge Handoff** in Section 1 to render the NC25OL Bridge payload.")
-                    if st.button("Show NC25OL Bridge Handoff JSON", key="c_show_nc25ol"):
-                        st.session_state.nc25ol_handoff_visible = True
-                        st.rerun()
-
-    with st.container(border=True):
-        st.markdown("### 3. Sequential Transfer Suite (T1-T9) & Export Pack")
-        snap = st.session_state.compiled_handoff_snapshot
-        if snap is None:
-            st.info("Generate a rule in Section 1 first to run Transfers T1-T9.")
-        else:
-            all_transfers = GBP_NINE_TRANSFERS + st.session_state.custom_transfers
-            tx_results, tx_summary = evaluate_sequential_transfers(snap["bridge_handoff"], all_transfers)
-            standalone_code = render_standalone_test_code(snap["bridge_handoff"], all_transfers)
-
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Permitted / Committed", tx_summary["committed_count"])
-            m2.metric("Refused", tx_summary["refused_count"])
-            m3.metric("Structural Budget Used", f"{tx_summary['budget_used']} (rate={tx_summary['cost_per_permit']})")
-            m4.metric("Structural Budget Remaining", tx_summary["budget_remaining"])
-
-            st.markdown("#### 1. Add Custom Sequential Transfer")
-            with st.form("add_custom_transfer_form", clear_on_submit=True):
-                t1, t2, t3, t4, t5 = st.columns(5)
-                c_tx_id = t1.text_input("Transfer ID", value=f"T{len(all_transfers) + 1}")
-                c_amount = t2.number_input("Amount (GBP)", min_value=1, max_value=100000000, value=1000, step=100)
-                c_iban = t3.text_input("Destination IBAN", value="GB29 NWBK 6016 1331 9268 19")
-                c_prim = t4.text_input("Primary Approver", value="UK-OPS-LEAD-01")
-                c_sec = t5.text_input("Secondary Approver (or null)", value="UK-RISK-DIR-02")
-
-                if st.form_submit_button("Append Transfer to Sequence"):
-                    sec_clean = None if c_sec.strip() in {"", "null", "NULL", "None"} else c_sec.strip()
-                    st.session_state.custom_transfers.append(
-                        {
-                            "test_id": c_tx_id.strip(),
-                            "label": f"{c_tx_id.strip()}: {int(c_amount):,} GBP to {c_iban.strip()[:2].upper()}",
-                            "amount_gbp": int(c_amount),
-                            "iban": c_iban.strip(),
-                            "primary_approver_id": c_prim.strip(),
-                            "secondary_approver_id": sec_clean,
-                        }
-                    )
-                    st.rerun()
-
-            st.markdown(f"#### 2. Sequential Execution Results ({len(tx_results)} Transfers)")
-            df_rows = []
-            for r in tx_results:
-                df_rows.append(
-                    {
-                        "Transfer": r["test_id"],
-                        "Amount (GBP)": f"{r['amount_gbp']:,}",
-                        "Corridor": r["corridor"],
-                        "IBAN Mod-97 Trace": r["iban_mod97_trace"],
-                        "Secondary Approver": r["secondary_approver_id"] or "null",
-                        "Outcome": r["outcome"],
-                        "Reason(s)": " & ".join(r["reasons"]) if r["reasons"] else "OK",
-                        "Committed Count": r["committed_count_after"],
-                        "Budget Remaining": r["budget_remaining_after"],
-                    }
-                )
-            st.dataframe(pd.DataFrame(df_rows), use_container_width=True)
-
-            st.markdown("#### 3. Standalone Python Verification Script")
-            with st.expander("Expand Python Verification Script", expanded=False):
-                st.code(standalone_code, language="python")
-            st.download_button(
-                label="Download Verification Script (.py)",
-                data=standalone_code,
-                file_name=f"{snap['bridge_handoff']['machine_rule']['receipt_id'].lower()}_tests.py",
-                mime="text/x-python",
-            )
-
-            st.markdown("#### 4. Save to Export Pack")
-            col_save, col_new = st.columns([2, 1])
-            with col_save:
-                if st.button("Save Rule & Transfer Sequence to Export Pack", type="primary", use_container_width=True):
-                    saved_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                    entry = {
-                        "saved_at_utc": saved_utc,
-                        "human_rule_text": snap["human_rule_text"],
-                        "bridge_handoff": snap["bridge_handoff"],
-                        "governance_checks": {
-                            "test_author_id": snap["config"]["test_author_role"],
-                            "approver_id": snap["config"]["approver_role"],
-                            "dual_verification_confirmed": True,
-                        },
-                        "transfer_results": tx_results,
-                        "budget_summary": tx_summary,
-                        "generated_test_code": standalone_code,
-                    }
-                    target_rcpt = snap["bridge_handoff"]["machine_rule"]["receipt_id"]
-                    existing_idx = next(
-                        (
-                            i
-                            for i, item in enumerate(st.session_state.handoff_pack["rules"])
-                            if item["bridge_handoff"]["machine_rule"]["receipt_id"] == target_rcpt
-                        ),
-                        None,
-                    )
-                    if existing_idx is not None:
-                        st.session_state.handoff_pack["rules"][existing_idx] = entry
-                    else:
-                        st.session_state.handoff_pack["rules"].append(entry)
-                    st.session_state.pack_reset_notice = None
-                    st.success(f"Saved `{target_rcpt}` into `{st.session_state.handoff_pack['pack_id']}`.")
-
-            with col_new:
-                if st.button("Start New Export Pack", use_container_width=True):
-                    new_pack = create_new_handoff_pack()
-                    st.session_state.handoff_pack = new_pack
-                    st.session_state.custom_transfers = []
-                    st.session_state.pack_reset_notice = f"Started new export pack `{new_pack['pack_id']}`."
-                    st.rerun()
-
-    with st.container(border=True):
-        pack = st.session_state.handoff_pack
-        st.markdown(f"### Recorded Export Pack (`{pack['pack_id']}`)")
-        if st.session_state.pack_reset_notice:
-            st.info(st.session_state.pack_reset_notice)
-        if not pack["rules"]:
-            st.caption("No rules saved into this export pack yet.")
-        else:
-            audit_rows = []
-            for r in pack["rules"]:
-                h = r["bridge_handoff"]
-                mr = h["machine_rule"]
-                sb = h["structural_budget"]
-                ag = h.get("authority_grant", {})
-                gc = r["governance_checks"]
-                audit_rows.append(
-                    {
-                        "Receipt ID": mr["receipt_id"],
-                        "Account Type": mr["account_type"],
-                        "Max Single (GBP)": mr["max_single_payment_gbp"],
-                        "Max Daily": mr["max_daily_transfers"],
-                        "Window Mode": mr["window_mode"],
-                        "Carryover Policy": mr["window_carryover_policy"],
-                        "Budget Total": sb.get("capacity", "Omitted (Carryover)"),
-                        "Budget Rate": sb["structural_cost_per_permit"],
-                        "Valid From": ag.get("valid_from", ""),
-                        "Valid Until": ag.get("valid_until", ""),
-                        "Payload SHA-256": h["payload_sha256"][:16] + "...",
-                        "Test Author": gc["test_author_id"],
-                        "Approver": gc["approver_id"],
-                    }
-                )
-            st.dataframe(pd.DataFrame(audit_rows), use_container_width=True)
-
-            dl1, dl2 = st.columns(2)
-            dl1.download_button(
-                label="Download Export Pack (Markdown)",
-                data=render_markdown_handoff_pack(pack),
-                file_name=f"{pack['pack_id']}_export.md",
-                mime="text/markdown",
-                use_container_width=True,
-            )
-            dl2.download_button(
-                label="Download Bridge Handoff Pack (JSON)",
-                data=canonical_json(pack),
-                file_name=f"{pack['pack_id']}_handoff.json",
-                mime="application/json",
-                use_container_width=True,
-            )
+                "### Sequential Transfer Results (T1-
