@@ -508,9 +508,21 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
                 f"- **Payload SHA-256 (RFC 8785):** `{h['payload_sha256']}`",
                 f"- **Handoff HMAC-SHA256:** `{h['handoff_hmac_sha256']}`",
                 "",
-                "### Bridge Handoff JSON",
+            "### Bridge Handoff JSON",
                 "```json",
                 json.dumps(h, indent=2),
                 "```",
                 "",
-                "### Sequential Transfer Results (T1-
+                "### Sequential Transfer Results (T1-T9)",
+                "| Transfer | Amount (GBP) | Corridor | IBAN Trace | Outcome | Reasons | Committed | Budget Left |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for r in entry["transfer_results"]:
+            reasons_txt = " & ".join(r["reasons"]) if r["reasons"] else "OK"
+            lines.append(
+                f"| `{r['test_id']}` | {r['amount_gbp']:,} | {r['corridor']} | `{r['iban_mod97_trace']}` | "
+                f"`{r['outcome']}` | `{reasons_txt}` | {r['committed_count_after']} | {r['budget_remaining_after']} |"
+            )
+        lines.extend(["", "---", ""])
+    return "\n".join(lines)
