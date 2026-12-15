@@ -375,6 +375,7 @@ def build_nc25sol_bridge_handoff_payload(
     structural_budget["runtime_scope"] = "AGENT_EXECUTION_LAYER_ONLY"
 
     nc25sol_payload = {
+        "handoff_mode": "COMPILED_HANDOFF_FOR_TARGET_ENFORCEMENT_ENGINE",
         "target_profile": "NC25SOL v01.13.01 (pilot profile 0.2.0)",
         "canonicalization": base_handoff["canonicalization"],
         "machine_rule": base_handoff["machine_rule"],
@@ -538,23 +539,33 @@ def create_new_handoff_pack() -> Dict[str, Any]:
         "created_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "workbench_version": WORKBENCH_VERSION,
         "source_repo_ref": SOURCE_REPO_REF,
+        "pack_role": (
+            "Compiled rule and Negative UAT handoff pack prepared for delivery to a target "
+            "enforcement engine (such as the NC25SOL ledger or an alternative enforcement gate)."
+        ),
+        "target_enforcement_engine_profile": "NC25SOL v01.13.01 (pilot profile 0.2.0)",
         "target_engine": "NC25SOL v01.13.01 (pilot profile 0.2.0)",
         "rules": [],
     }
 
 
 def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
+    target_profile = pack.get(
+        "target_enforcement_engine_profile",
+        pack.get("target_engine", "NC25SOL v01.13.01 (pilot profile 0.2.0)"),
+    )
     lines = [
         "# Custom Rule Bridge Handoff & Negative UAT Test Pack (GBP)",
         f"- **Pack ID:** {pack['pack_id']}",
         f"- **Created (UTC):** {pack['created_utc']}",
         f"- **Workbench Version:** {pack.get('workbench_version', WORKBENCH_VERSION)}",
         f"- **Reference Repo:** {pack.get('source_repo_ref', SOURCE_REPO_REF)}",
-        f"- **Target Engine:** {pack['target_engine']}",
+        f"- **Pack Role:** {pack.get('pack_role', 'Compiled rule and Negative UAT handoff package prepared for delivery to a target enforcement engine (such as the NC25SOL ledger or an alternative enforcement gate); not proof of live ledger execution.')}",
+        f"- **Target Enforcement Engine / Profile (Handoff Destination):** {target_profile}",
         f"- **Recorded Rules:** {len(pack['rules'])}",
         "",
         "## Audit Trail",
-        "| Receipt ID | Account Type | Max Single (GBP) | Max Daily | Window Mode | Carryover Policy | Dual Auth | National Only | Valid From | Valid Until | Payload SHA-256 | NC25SOL SHA-256 | Test Author | Approver |",
+        "| Receipt ID | Account Type | Max Single (GBP) | Max Daily | Window Mode | Carryover Policy | Dual Auth | National Only | Valid From | Valid Until | Payload SHA-256 | Handoff Package SHA-256 | Test Author | Approver |",
         "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
     for entry in pack["rules"]:
@@ -587,19 +598,21 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
                 f"- **Validity Window (UTC):** `{ag.get('valid_from', '')}` to `{ag.get('valid_until', '')}`",
                 f"- **Payload SHA-256 (RFC 8785):** `{h['payload_sha256']}`",
                 f"- **Handoff HMAC-SHA256:** `{h['handoff_hmac_sha256']}`",
-                f"- **NC25SOL Package SHA-256:** `{nc25sol.get('nc25sol_package_sha256', 'N/A')}`",
+                f"- **Target Enforcement Handoff Package SHA-256:** `{nc25sol.get('nc25sol_package_sha256', 'N/A')}`",
                 "",
                 "### Bridge Handoff JSON",
                 "```json",
                 json.dumps(h, indent=2),
                 "```",
                 "",
-                "### NC25SOL Ledger Output JSON",
+                "### Target Enforcement Handoff Payload (NC25SOL Profile)",
+                "*Compiled handoff payload prepared for delivery to a target enforcement engine (such as Max's ledger or an alternative enforcement gate); does not represent execution confirmation from the target engine.*",
                 "```json",
                 json.dumps(nc25sol, indent=2),
                 "```",
                 "",
                 "### Negative UAT Test Results (T1-T9)",
+                "*Pre-execution Negative UAT rule-compilation check run in the workbench against synthetic GBP transfers (T1 through T9) prior to handoff to a target enforcement engine.*",
                 "| Transfer | Amount (GBP) | Corridor | Rule Check | Reason Code(s) | Expected Business Result | In-Scope Count |",
                 "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
             ]
@@ -852,8 +865,8 @@ with tab2:
 with tab3:
     st.subheader("Rule Builder & Negative UAT Test Generator")
     st.caption(
-        "Define a transfer rule in plain business terms, verify the cryptographic Bridge handoff, "
-        "and inspect how Negative UAT test cases behave against the rule."
+        "Compile a transfer rule and Negative UAT test cases into a handoff package for a target "
+        "enforcement engine (such as Max's ledger or another enforcement gate)."
     )
 
     with st.container(border=True):
@@ -1057,26 +1070,26 @@ with tab3:
                 st.write(f"- **Domestic GB Only:** `{mr['national_transfers_only']}`")
                 st.write(f"- **Valid From (UTC):** `{ag.get('valid_from', '')}`")
                 st.write(f"- **Valid Until (UTC):** `{ag.get('valid_until', '')}`")
-                st.write(f"- **NC25SOL Package SHA-256:** `{nc25sol_h.get('nc25sol_package_sha256', '')}`")
+                st.write(f"- **Target Enforcement Handoff Package SHA-256:** `{nc25sol_h.get('nc25sol_package_sha256', '')}`")
 
             with right_col:
                 st.markdown("**Cryptographic & Structured Rule Package (Bridge Handoff)**")
                 st.code(json.dumps(h, indent=2), language="json")
 
                 nc25sol_btn_label = (
-                    "Hide NC25SOL Ledger Output"
+                    "Hide Target Enforcement Handoff Payload"
                     if st.session_state.nc25sol_handoff_visible
-                    else "View NC25SOL Ledger Output"
+                    else "View Target Enforcement Handoff Payload"
                 )
                 if st.button(nc25sol_btn_label, key="v2_toggle_nc25sol_btn"):
                     st.session_state.nc25sol_handoff_visible = not st.session_state.nc25sol_handoff_visible
                     st.rerun()
 
                 if st.session_state.nc25sol_handoff_visible:
-                    st.markdown("**NC25SOL Ledger Output (Included in Export Pack)**")
+                    st.markdown("**Target Enforcement Handoff Payload (Included in Export Pack)**")
                     st.caption(
-                        "Includes the canonical rule, authority grant, runtime budget note, "
-                        "and NC25SOL package hash for pack export."
+                        "Compiled handoff payload prepared for delivery to a target enforcement engine "
+                        "(such as Max's ledger or another enforcement gate); not proof of live execution."
                     )
                     st.code(json.dumps(nc25sol_h, indent=2), language="json")
 
@@ -1124,6 +1137,10 @@ with tab3:
                     st.rerun()
 
             st.markdown(f"#### 2. Negative UAT Test Results ({len(tx_results)} Test Cases)")
+            st.caption(
+                "Pre-execution Negative UAT rule-compilation check run in the workbench against synthetic "
+                "GBP transfers prior to handoff to a target enforcement engine."
+            )
             df_rows = []
             for r in tx_results:
                 df_rows.append(
@@ -1200,7 +1217,7 @@ with tab3:
                     else:
                         st.session_state.handoff_pack["rules"].append(entry)
                     st.session_state.pack_reset_notice = None
-                    st.success(f"Saved `{target_rcpt}` into `{st.session_state.handoff_pack['pack_id']}` (including NC25SOL output).")
+                    st.success(f"Saved `{target_rcpt}` into `{st.session_state.handoff_pack['pack_id']}` (including target enforcement handoff payload).")
 
             with col_new:
                 if st.button("Start New Export Pack", use_container_width=True):
@@ -1237,7 +1254,7 @@ with tab3:
                         "Valid From": ag.get("valid_from", ""),
                         "Valid Until": ag.get("valid_until", ""),
                         "Payload SHA-256": h["payload_sha256"][:16] + "...",
-                        "NC25SOL SHA-256": f"{nc25sol_hash}..." if nc25sol_hash else "N/A",
+                        "Handoff Package SHA-256": f"{nc25sol_hash}..." if nc25sol_hash else "N/A",
                         "Test Author": gc["test_author_id"],
                         "Approver": gc["approver_id"],
                     }
@@ -1258,4 +1275,3 @@ with tab3:
                 file_name=f"{pack['pack_id']}_handoff.json",
                 mime="application/json",
                 use_container_width=True,
-            )
