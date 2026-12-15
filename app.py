@@ -624,7 +624,7 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
                 json.dumps(nc25sol, indent=2),
                 "```",
                 "",
-                "### Negative UAT Test Results (T1-T9)",
+                "### Negative UAT Tests & Expected Results (T1-T9)",
                 "*Pre-execution Negative UAT rule-compilation check run in the workbench against synthetic GBP transfers (T1 through T9) prior to handoff to a target enforcement engine.*",
                 "| Transfer | Amount (GBP) | Corridor | Rule Check | Reason Code(s) | Expected Business Result | In-Scope Count |",
                 "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
