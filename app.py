@@ -1269,9 +1269,3 @@ with tab3:
                 mime="text/markdown",
                 use_container_width=True,
             )
-            dl2.download_button(
-                label="Download Bridge Handoff Pack (JSON)",
-                data=canonical_json(pack),
-                file_name=f"{pack['pack_id']}_handoff.json",
-                mime="application/json",
-                use_container_width=True,
