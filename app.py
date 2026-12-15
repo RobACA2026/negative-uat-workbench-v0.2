@@ -15,7 +15,7 @@ from governance_engine import (
 )
 from stress_simulator_48h import build_uat_vectors
 
-WORKBENCH_VERSION = "negative-uat-workbench-v0.2"
+WORKBENCH_VERSION = "negative-uat-workbench-v0.3"
 SOURCE_REPO_REF = "Mippob/pilot-gbp"
 
 st.set_page_config(
@@ -75,7 +75,7 @@ ARCHITECTURE_NODES: Dict[str, Dict[str, str]] = {
         "guardrail": "Fails closed on missing dual sign-off, expired validity windows, or hash/HMAC mismatch.",
     },
     "5. The Ledger": {
-        "layer": "Execution Plane (NC2.5 Deterministic Engine)",
+        "layer": "Execution Plane (NC25SOL Deterministic Engine)",
         "authority": "Deterministic rule evaluation and hash-chained audit logging.",
         "function": (
             "A deterministic evaluation and enforcement engine backed by state-safety checks "
@@ -364,7 +364,7 @@ def build_bridge_handoff_payload(
     }
 
 
-def build_nc25ol_bridge_handoff_payload(
+def build_nc25sol_bridge_handoff_payload(
     cfg: Dict[str, Any], hmac_secret: str = "PILOT-BRIDGE-HMAC-KEY"
 ) -> Dict[str, Any]:
     base_handoff = build_bridge_handoff_payload(cfg, hmac_secret=hmac_secret)
@@ -374,8 +374,8 @@ def build_nc25ol_bridge_handoff_payload(
     structural_budget["structural_cost_per_permit"] = int(cfg.get("budget_rate", 1))
     structural_budget["runtime_scope"] = "AGENT_EXECUTION_LAYER_ONLY"
 
-    return {
-        "target_profile": "NC25OL v01.13.01 (pilot profile 0.2.0)",
+    nc25sol_payload = {
+        "target_profile": "NC25SOL v01.13.01 (pilot profile 0.2.0)",
         "canonicalization": base_handoff["canonicalization"],
         "machine_rule": base_handoff["machine_rule"],
         "authority_grant": base_handoff["authority_grant"],
@@ -384,6 +384,8 @@ def build_nc25ol_bridge_handoff_payload(
         "handoff_hmac_sha256": base_handoff["handoff_hmac_sha256"],
         "signature_check": base_handoff["signature_check"],
     }
+    nc25sol_payload["nc25sol_package_sha256"] = sha256_canonical(nc25sol_payload)
+    return nc25sol_payload
 
 
 def format_expected_business_result(
@@ -536,7 +538,7 @@ def create_new_handoff_pack() -> Dict[str, Any]:
         "created_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "workbench_version": WORKBENCH_VERSION,
         "source_repo_ref": SOURCE_REPO_REF,
-        "target_engine": "NC25OL v01.13.01 (pilot profile 0.2.0)",
+        "target_engine": "NC25SOL v01.13.01 (pilot profile 0.2.0)",
         "rules": [],
     }
 
@@ -552,25 +554,29 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
         f"- **Recorded Rules:** {len(pack['rules'])}",
         "",
         "## Audit Trail",
-        "| Receipt ID | Account Type | Max Single (GBP) | Max Daily | Window Mode | Carryover Policy | Dual Auth | National Only | Valid From | Valid Until | Payload SHA-256 | Test Author | Approver |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        "| Receipt ID | Account Type | Max Single (GBP) | Max Daily | Window Mode | Carryover Policy | Dual Auth | National Only | Valid From | Valid Until | Payload SHA-256 | NC25SOL SHA-256 | Test Author | Approver |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
     for entry in pack["rules"]:
         h = entry["bridge_handoff"]
+        nc25sol = entry.get("nc25sol_handoff", {})
         mr = h["machine_rule"]
         ag = h.get("authority_grant", {})
         gc = entry["governance_checks"]
+        nc25sol_hash = str(nc25sol.get("nc25sol_package_sha256", ""))[:16]
+        nc25sol_display = f"{nc25sol_hash}..." if nc25sol_hash else "N/A"
         lines.append(
             f"| {mr['receipt_id']} | {mr['account_type']} | {mr['max_single_payment_gbp']:,} | "
             f"{mr['max_daily_transfers']} | {mr['window_mode']} | {mr['window_carryover_policy']} | "
             f"{mr['dual_authorisation_required']} | {mr['national_transfers_only']} | "
             f"{ag.get('valid_from', '')} | {ag.get('valid_until', '')} | "
-            f"{h['payload_sha256'][:16]}... | {gc['test_author_id']} | {gc['approver_id']} |"
+            f"{h['payload_sha256'][:16]}... | {nc25sol_display} | {gc['test_author_id']} | {gc['approver_id']} |"
         )
 
     lines.extend(["", "---", ""])
     for idx, entry in enumerate(pack["rules"], start=1):
         h = entry["bridge_handoff"]
+        nc25sol = entry.get("nc25sol_handoff", {})
         mr = h["machine_rule"]
         ag = h.get("authority_grant", {})
         lines.extend(
@@ -581,10 +587,16 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
                 f"- **Validity Window (UTC):** `{ag.get('valid_from', '')}` to `{ag.get('valid_until', '')}`",
                 f"- **Payload SHA-256 (RFC 8785):** `{h['payload_sha256']}`",
                 f"- **Handoff HMAC-SHA256:** `{h['handoff_hmac_sha256']}`",
+                f"- **NC25SOL Package SHA-256:** `{nc25sol.get('nc25sol_package_sha256', 'N/A')}`",
                 "",
                 "### Bridge Handoff JSON",
                 "```json",
                 json.dumps(h, indent=2),
+                "```",
+                "",
+                "### NC25SOL Ledger Output JSON",
+                "```json",
+                json.dumps(nc25sol, indent=2),
                 "```",
                 "",
                 "### Negative UAT Test Results (T1-T9)",
@@ -606,8 +618,8 @@ if "engine" not in st.session_state:
     st.session_state.engine = GovernanceEngine()
 if "compiled_handoff_snapshot" not in st.session_state:
     st.session_state.compiled_handoff_snapshot = None
-if "nc25ol_handoff_visible" not in st.session_state:
-    st.session_state.nc25ol_handoff_visible = False
+if "nc25sol_handoff_visible" not in st.session_state:
+    st.session_state.nc25sol_handoff_visible = False
 if "standalone_script_visible" not in st.session_state:
     st.session_state.standalone_script_visible = False
 if "custom_transfers" not in st.session_state:
@@ -782,7 +794,7 @@ with tab1:
         st.markdown("### Foundation and Architecture Attribution")
         st.write(
             "**Maksim Barziankou (Core Foundation & Architecture):** Core architecture and proprietary assets "
-            "covering the NC2.5 Axiomatic Foundation, mapping matrices, TECTONICA Spectrum, and deterministic Ledger architecture."
+            "covering the NC25SOL Axiomatic Foundation, mapping matrices, TECTONICA Spectrum, and deterministic Ledger architecture."
         )
 
     chain_valid, _ = engine.ledger.verify_chain(engine.ledger.records)
@@ -971,7 +983,7 @@ with tab3:
         }
 
         preview_handoff = build_bridge_handoff_payload(current_cfg)
-        preview_nc25ol = build_nc25ol_bridge_handoff_payload(current_cfg)
+        preview_nc25sol = build_nc25sol_bridge_handoff_payload(current_cfg)
         signoff_valid, signoff_errors = validate_signoff_controls(
             test_author_role=test_author_role,
             test_author_password=test_author_password,
@@ -996,7 +1008,7 @@ with tab3:
                 "config": current_cfg,
                 "human_rule_text": build_human_rule_text(current_cfg),
                 "bridge_handoff": preview_handoff,
-                "nc25ol_handoff": preview_nc25ol,
+                "nc25sol_handoff": preview_nc25sol,
             }
             st.session_state.custom_transfers = []
 
@@ -1008,7 +1020,7 @@ with tab3:
                 "config": current_cfg,
                 "human_rule_text": build_human_rule_text(current_cfg),
                 "bridge_handoff": preview_handoff,
-                "nc25ol_handoff": preview_nc25ol,
+                "nc25sol_handoff": preview_nc25sol,
             }
             st.session_state.compiled_handoff_snapshot = snap
 
@@ -1025,6 +1037,7 @@ with tab3:
             )
 
             h = snap["bridge_handoff"]
+            nc25sol_h = snap["nc25sol_handoff"]
             mr = h["machine_rule"]
             ag = h.get("authority_grant", {})
             left_col, right_col = st.columns(2)
@@ -1044,27 +1057,28 @@ with tab3:
                 st.write(f"- **Domestic GB Only:** `{mr['national_transfers_only']}`")
                 st.write(f"- **Valid From (UTC):** `{ag.get('valid_from', '')}`")
                 st.write(f"- **Valid Until (UTC):** `{ag.get('valid_until', '')}`")
+                st.write(f"- **NC25SOL Package SHA-256:** `{nc25sol_h.get('nc25sol_package_sha256', '')}`")
 
             with right_col:
                 st.markdown("**Cryptographic & Structured Rule Package (Bridge Handoff)**")
                 st.code(json.dumps(h, indent=2), language="json")
 
-                nc25ol_btn_label = (
-                    "Hide NC25OL Bridge Handoff"
-                    if st.session_state.nc25ol_handoff_visible
-                    else "View Optional NC25OL Bridge Handoff"
+                nc25sol_btn_label = (
+                    "Hide NC25SOL Ledger Output"
+                    if st.session_state.nc25sol_handoff_visible
+                    else "View NC25SOL Ledger Output"
                 )
-                if st.button(nc25ol_btn_label, key="v2_toggle_nc25ol_btn"):
-                    st.session_state.nc25ol_handoff_visible = not st.session_state.nc25ol_handoff_visible
+                if st.button(nc25sol_btn_label, key="v2_toggle_nc25sol_btn"):
+                    st.session_state.nc25sol_handoff_visible = not st.session_state.nc25sol_handoff_visible
                     st.rerun()
 
-                if st.session_state.nc25ol_handoff_visible:
-                    st.markdown("**Optional NC25OL Target Handoff (Includes Runtime Budget Note)**")
+                if st.session_state.nc25sol_handoff_visible:
+                    st.markdown("**NC25SOL Ledger Output (Included in Export Pack)**")
                     st.caption(
-                        "Structural budget capacity and permit cost belong to runtime agent execution "
-                        "rather than rule authoring, and are shown here only for NC25OL target reference."
+                        "Includes the canonical rule, authority grant, runtime budget note, "
+                        "and NC25SOL package hash for pack export."
                     )
-                    st.code(json.dumps(snap["nc25ol_handoff"], indent=2), language="json")
+                    st.code(json.dumps(nc25sol_h, indent=2), language="json")
 
     with st.container(border=True):
         st.markdown("### 3. Created Rule & Negative UAT Results")
@@ -1164,6 +1178,7 @@ with tab3:
                         "saved_at_utc": saved_utc,
                         "human_rule_text": snap["human_rule_text"],
                         "bridge_handoff": snap["bridge_handoff"],
+                        "nc25sol_handoff": snap["nc25sol_handoff"],
                         "governance_checks": {
                             "test_author_id": snap["config"]["test_author_role"],
                             "approver_id": snap["config"]["approver_role"],
@@ -1185,7 +1200,7 @@ with tab3:
                     else:
                         st.session_state.handoff_pack["rules"].append(entry)
                     st.session_state.pack_reset_notice = None
-                    st.success(f"Saved `{target_rcpt}` into `{st.session_state.handoff_pack['pack_id']}`.")
+                    st.success(f"Saved `{target_rcpt}` into `{st.session_state.handoff_pack['pack_id']}` (including NC25SOL output).")
 
             with col_new:
                 if st.button("Start New Export Pack", use_container_width=True):
@@ -1206,9 +1221,11 @@ with tab3:
             audit_rows = []
             for r in pack["rules"]:
                 h = r["bridge_handoff"]
+                nc25sol = r.get("nc25sol_handoff", {})
                 mr = h["machine_rule"]
                 ag = h.get("authority_grant", {})
                 gc = r["governance_checks"]
+                nc25sol_hash = str(nc25sol.get("nc25sol_package_sha256", ""))[:16]
                 audit_rows.append(
                     {
                         "Receipt ID": mr["receipt_id"],
@@ -1220,6 +1237,7 @@ with tab3:
                         "Valid From": ag.get("valid_from", ""),
                         "Valid Until": ag.get("valid_until", ""),
                         "Payload SHA-256": h["payload_sha256"][:16] + "...",
+                        "NC25SOL SHA-256": f"{nc25sol_hash}..." if nc25sol_hash else "N/A",
                         "Test Author": gc["test_author_id"],
                         "Approver": gc["approver_id"],
                     }
