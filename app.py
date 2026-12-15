@@ -325,27 +325,41 @@ def build_bridge_handoff_payload(
     cfg: Dict[str, Any], hmac_secret: str = "PILOT-BRIDGE-HMAC-KEY"
 ) -> Dict[str, Any]:
     account_type_val = str(cfg.get("account_type") or "CUSTOM").strip() or "CUSTOM"
+    receipt_clean = str(cfg["receipt_id"]).strip()
+    dual_auth = bool(cfg["dual_authorisation_required"])
+    approver_clean = str(cfg["approver_role"]).strip()
+    author_clean = str(cfg["test_author_role"]).strip()
+
     machine_rule = {
         "account_type": account_type_val,
-        "dual_authorisation_required": bool(cfg["dual_authorisation_required"]),
+        "dual_authorisation_required": dual_auth,
         "max_daily_transfers": int(cfg["max_daily_transfers"]),
         "max_single_payment_gbp": int(cfg["max_single_payment_gbp"]),
         "national_transfers_only": bool(cfg["national_transfers_only"]),
-        "receipt_id": str(cfg["receipt_id"]).strip(),
+        "receipt_id": receipt_clean,
         "rule_type": "PAYMENT_AND_TRANSFER_CONTROLS",
         "window_carryover_policy": str(cfg["window_carryover_policy"]),
         "window_mode": str(cfg["window_mode"]),
     }
 
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    authority_grant = {
-        "grant_id": f"GRANT-{str(cfg['receipt_id']).strip()}",
-        "test_author_id": str(cfg["test_author_role"]).strip(),
-        "approver_id": str(cfg["approver_role"]).strip(),
+    authority_grant: Dict[str, Any] = {
+        "grant_id": f"GRANT-{receipt_clean}",
+        "grant_issuer_id": "UK-GOV-ADMIN-01",
+        "primary_approver_id": approver_clean,
+        "secondary_approver_id": "UK-RISK-DIR-02" if dual_auth else None,
+        "approval_evidence_ref": f"UAT-{receipt_clean}",
+        "test_author_id": author_clean,
+        "approver_id": approver_clean,
         "valid_from": str(cfg["valid_from"]).strip(),
         "valid_until": str(cfg["valid_until"]).strip(),
         "issued_at_utc": now_iso,
     }
+
+    structural_budget: Dict[str, Any] = {}
+    if cfg.get("budget_total_option") and cfg["budget_total_option"] != "Omit (Carryover from Baseline)":
+        structural_budget["capacity"] = int(cfg["budget_total_option"])
+    structural_budget["structural_cost_per_permit"] = int(cfg.get("budget_rate", 1))
 
     payload_sha256 = sha256_canonical(machine_rule)
     handoff_hmac_sha256 = hmac.new(
@@ -358,6 +372,7 @@ def build_bridge_handoff_payload(
         "canonicalization": "RFC 8785",
         "machine_rule": machine_rule,
         "authority_grant": authority_grant,
+        "structural_budget": structural_budget,
         "payload_sha256": payload_sha256,
         "handoff_hmac_sha256": handoff_hmac_sha256,
         "signature_check": "VERIFIED",
@@ -368,11 +383,8 @@ def build_nc25sol_bridge_handoff_payload(
     cfg: Dict[str, Any], hmac_secret: str = "PILOT-BRIDGE-HMAC-KEY"
 ) -> Dict[str, Any]:
     base_handoff = build_bridge_handoff_payload(cfg, hmac_secret=hmac_secret)
-    structural_budget: Dict[str, Any] = {}
-    if cfg.get("budget_total_option") and cfg["budget_total_option"] != "Omit (Carryover from Baseline)":
-        structural_budget["capacity"] = int(cfg["budget_total_option"])
-    structural_budget["structural_cost_per_permit"] = int(cfg.get("budget_rate", 1))
-    structural_budget["runtime_scope"] = "AGENT_EXECUTION_LAYER_ONLY"
+    structural_budget_note = dict(base_handoff["structural_budget"])
+    structural_budget_note["runtime_scope"] = "AGENT_EXECUTION_LAYER_ONLY"
 
     nc25sol_payload = {
         "handoff_mode": "COMPILED_HANDOFF_FOR_TARGET_ENFORCEMENT_ENGINE",
@@ -380,7 +392,8 @@ def build_nc25sol_bridge_handoff_payload(
         "canonicalization": base_handoff["canonicalization"],
         "machine_rule": base_handoff["machine_rule"],
         "authority_grant": base_handoff["authority_grant"],
-        "structural_budget_runtime_note": structural_budget,
+        "structural_budget": base_handoff["structural_budget"],
+        "structural_budget_runtime_note": structural_budget_note,
         "payload_sha256": base_handoff["payload_sha256"],
         "handoff_hmac_sha256": base_handoff["handoff_hmac_sha256"],
         "signature_check": base_handoff["signature_check"],
@@ -973,10 +986,10 @@ with tab3:
 
         st.markdown("**Workbench Sign-Off Controls**")
         s1, s2, s3, s4 = st.columns(4)
-        test_author_role = s1.selectbox("Test Author ID", options=ROLE_OPTIONS, index=0, key="b_author")
-        test_author_password = s2.text_input("Test Author Password", type="password", value="", key="b_author_pw")
-        approver_role = s3.selectbox("Approver ID", options=ROLE_OPTIONS, index=1, key="b_approver")
-        approver_password = s4.text_input("Approver Password", type="password", value="", key="b_approver_pw")
+        test_author_role = s1.selectbox("Test Author ID (test_author_id)", options=ROLE_OPTIONS, index=0, key="b_author")
+        test_author_password = s2.text_input("Test Author Password (test_author_password)", type="password", value="", key="b_author_pw")
+        approver_role = s3.selectbox("Approver ID (primary_approver_id)", options=ROLE_OPTIONS, index=1, key="b_approver")
+        approver_password = s4.text_input("Approver Password (approver_password)", type="password", value="", key="b_approver_pw")
 
         current_cfg = {
             "receipt_id": receipt_id,
@@ -1261,6 +1274,19 @@ with tab3:
                 )
             st.dataframe(pd.DataFrame(audit_rows), use_container_width=True)
 
+            st.markdown("**Remove Rule Lines From Export Pack Before Download**")
+            for idx, r in enumerate(pack["rules"]):
+                mr_item = r["bridge_handoff"]["machine_rule"]
+                rem_col1, rem_col2 = st.columns([4, 1])
+                rem_col1.write(
+                    f"`{mr_item['receipt_id']}` ({mr_item['account_type']} | "
+                    f"GBP {int(mr_item['max_single_payment_gbp']):,} | "
+                    f"{int(mr_item['max_daily_transfers'])}/window)"
+                )
+                if rem_col2.button("Remove", key=f"remove_pack_rule_{idx}_{mr_item['receipt_id']}"):
+                    st.session_state.handoff_pack["rules"].pop(idx)
+                    st.rerun()
+
             dl1, dl2 = st.columns(2)
             dl1.download_button(
                 label="Download Export Pack (Markdown)",
@@ -1269,3 +1295,11 @@ with tab3:
                 mime="text/markdown",
                 use_container_width=True,
             )
+            dl2.download_button(
+                label="Download Bridge Handoff Pack (JSON)",
+                data=canonical_json(pack),
+                file_name=f"{pack['pack_id']}_handoff.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+
