@@ -3,7 +3,7 @@ import hmac
 import json
 import os
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Tuple
 
 import pandas as pd
@@ -75,7 +75,7 @@ ARCHITECTURE_NODES: Dict[str, Dict[str, str]] = {
         "guardrail": "Fails closed on missing dual sign-off, expired validity windows, or hash/HMAC mismatch.",
     },
     "5. The Ledger": {
-        "layer": "Execution Plane (NC25SOL Deterministic Engine)",
+        "layer": "Execution Plane (NC25OL Deterministic Engine)",
         "authority": "Deterministic rule evaluation and hash-chained audit logging.",
         "function": (
             "A deterministic evaluation and enforcement engine backed by state-safety checks "
@@ -91,6 +91,13 @@ ROLE_OPTIONS = [
     "Clara Thorne (PM)",
     "Julian Mercer (PM)",
 ]
+
+ROLE_IDS: Dict[str, str] = {
+    "Elena Vance (Risk)": "UK-RISK-DIR-01",
+    "Marcus Sterling (Risk)": "UK-OPS-LEAD-01",
+    "Clara Thorne (PM)": "UK-PM-LEAD-01",
+    "Julian Mercer (PM)": "UK-PM-DIR-02",
+}
 
 ROLE_PASSWORDS: Dict[str, str] = {
     "Elena Vance (Risk)": "password",
@@ -158,6 +165,7 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
         "test_id": "T1",
         "label": "T1: 15,000 GBP to UK (GB)",
+        "timestamp_utc": "2026-12-15T09:00:00Z",
         "amount_gbp": 15000,
         "iban": "GB29 NWBK 6016 1331 9268 19",
         "primary_approver_id": "UK-OPS-LEAD-01",
@@ -166,6 +174,7 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
         "test_id": "T2",
         "label": "T2: 1,000 GBP to DE (International)",
+        "timestamp_utc": "2026-12-15T10:00:00Z",
         "amount_gbp": 1000,
         "iban": "DE89 3704 0044 0532 0130 00",
         "primary_approver_id": "UK-OPS-LEAD-01",
@@ -174,6 +183,7 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
         "test_id": "T3",
         "label": "T3: 300 GBP to ES (International)",
+        "timestamp_utc": "2026-12-15T11:00:00Z",
         "amount_gbp": 300,
         "iban": "ES91 2100 0418 4502 0005 1332",
         "primary_approver_id": "UK-OPS-LEAD-01",
@@ -182,6 +192,7 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
         "test_id": "T4",
         "label": "T4: 1,000 GBP to UK (GB)",
+        "timestamp_utc": "2026-12-15T12:00:00Z",
         "amount_gbp": 1000,
         "iban": "GB33 BUKB 2020 1555 5555 55",
         "primary_approver_id": "UK-OPS-LEAD-01",
@@ -190,6 +201,7 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
         "test_id": "T5",
         "label": "T5: 2,000 GBP to UK (GB)",
+        "timestamp_utc": "2026-12-15T13:00:00Z",
         "amount_gbp": 2000,
         "iban": "GB71 HBUK 4012 7612 3456 78",
         "primary_approver_id": "UK-OPS-LEAD-01",
@@ -198,6 +210,7 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
         "test_id": "T6",
         "label": "T6: 500 GBP to DE (International)",
+        "timestamp_utc": "2026-12-15T14:00:00Z",
         "amount_gbp": 500,
         "iban": "DE44 5001 0517 5407 3249 31",
         "primary_approver_id": "UK-OPS-LEAD-01",
@@ -206,6 +219,7 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
         "test_id": "T7",
         "label": "T7: 30,000 GBP to UK (GB)",
+        "timestamp_utc": "2026-12-15T15:00:00Z",
         "amount_gbp": 30000,
         "iban": "GB82 WEST 1234 5698 7654 32",
         "primary_approver_id": "UK-OPS-LEAD-01",
@@ -214,6 +228,7 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
         "test_id": "T8",
         "label": "T8: 1,000 GBP to UK (GB)",
+        "timestamp_utc": "2026-12-15T16:00:00Z",
         "amount_gbp": 1000,
         "iban": "GB29 NWBK 6016 1331 9268 19",
         "primary_approver_id": "UK-OPS-LEAD-01",
@@ -222,12 +237,35 @@ GBP_NINE_TRANSFERS: List[Dict[str, Any]] = [
     {
         "test_id": "T9",
         "label": "T9: 2,500 GBP to UK (GB) - Missing 2nd Approver",
+        "timestamp_utc": "2026-12-15T17:00:00Z",
         "amount_gbp": 2500,
         "iban": "GB33 BUKB 2020 1555 5555 55",
         "primary_approver_id": "UK-OPS-LEAD-01",
         "secondary_approver_id": None,
     },
+    {
+        "test_id": "T10",
+        "label": "T10: 1,000 GBP to UK (GB) - Before Midnight UTC",
+        "timestamp_utc": "2026-12-15T23:59:30Z",
+        "amount_gbp": 1000,
+        "iban": "GB29 NWBK 6016 1331 9268 19",
+        "primary_approver_id": "UK-OPS-LEAD-01",
+        "secondary_approver_id": "UK-RISK-DIR-02",
+    },
+    {
+        "test_id": "T11",
+        "label": "T11: 1,000 GBP to UK (GB) - After Midnight UTC",
+        "timestamp_utc": "2026-12-16T00:00:30Z",
+        "amount_gbp": 1000,
+        "iban": "GB29 NWBK 6016 1331 9268 19",
+        "primary_approver_id": "UK-OPS-LEAD-01",
+        "secondary_approver_id": "UK-RISK-DIR-02",
+    },
 ]
+
+
+def _parse_utc(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
 def format_utc_timestamp(selected_date: date, selected_time: str) -> str:
@@ -236,6 +274,12 @@ def format_utc_timestamp(selected_date: date, selected_time: str) -> str:
 
 def sha256_canonical(obj: Any) -> str:
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
+
+
+def with_pack_sha256(pack: Dict[str, Any]) -> Dict[str, Any]:
+    pack_copy = {k: v for k, v in pack.items() if k != "pack_sha256"}
+    pack_copy["pack_sha256"] = sha256_canonical(pack_copy)
+    return pack_copy
 
 
 def verify_role_password(role_name: str, entered_password: str) -> bool:
@@ -330,6 +374,9 @@ def build_bridge_handoff_payload(
     approver_clean = str(cfg["approver_role"]).strip()
     author_clean = str(cfg["test_author_role"]).strip()
 
+    approver_id = ROLE_IDS.get(approver_clean, approver_clean)
+    author_id = ROLE_IDS.get(author_clean, author_clean)
+
     machine_rule = {
         "account_type": account_type_val,
         "dual_authorisation_required": dual_auth,
@@ -346,11 +393,11 @@ def build_bridge_handoff_payload(
     authority_grant: Dict[str, Any] = {
         "grant_id": f"GRANT-{receipt_clean}",
         "grant_issuer_id": "UK-GOV-ADMIN-01",
-        "primary_approver_id": approver_clean,
+        "primary_approver_id": approver_id,
         "secondary_approver_id": "UK-RISK-DIR-02" if dual_auth else None,
         "approval_evidence_ref": f"UAT-{receipt_clean}",
-        "test_author_id": author_clean,
-        "approver_id": approver_clean,
+        "test_author_id": author_id,
+        "approver_id": approver_id,
         "valid_from": str(cfg["valid_from"]).strip(),
         "valid_until": str(cfg["valid_until"]).strip(),
         "issued_at_utc": now_iso,
@@ -379,16 +426,16 @@ def build_bridge_handoff_payload(
     }
 
 
-def build_nc25sol_bridge_handoff_payload(
+def build_nc25ol_bridge_handoff_payload(
     cfg: Dict[str, Any], hmac_secret: str = "PILOT-BRIDGE-HMAC-KEY"
 ) -> Dict[str, Any]:
     base_handoff = build_bridge_handoff_payload(cfg, hmac_secret=hmac_secret)
     structural_budget_note = dict(base_handoff["structural_budget"])
     structural_budget_note["runtime_scope"] = "AGENT_EXECUTION_LAYER_ONLY"
 
-    nc25sol_payload = {
+    nc25ol_payload = {
         "handoff_mode": "COMPILED_HANDOFF_FOR_TARGET_ENFORCEMENT_ENGINE",
-        "target_profile": "NC25SOL v01.13.01 (pilot profile 0.2.0)",
+        "target_profile": "NC25OL v01.13.01 (pilot profile 0.2.0)",
         "canonicalization": base_handoff["canonicalization"],
         "machine_rule": base_handoff["machine_rule"],
         "authority_grant": base_handoff["authority_grant"],
@@ -398,8 +445,8 @@ def build_nc25sol_bridge_handoff_payload(
         "handoff_hmac_sha256": base_handoff["handoff_hmac_sha256"],
         "signature_check": base_handoff["signature_check"],
     }
-    nc25sol_payload["nc25sol_package_sha256"] = sha256_canonical(nc25sol_payload)
-    return nc25sol_payload
+    nc25ol_payload["nc25ol_package_sha256"] = sha256_canonical(nc25ol_payload)
+    return nc25ol_payload
 
 
 def format_expected_business_result(
@@ -435,7 +482,9 @@ def evaluate_rule_against_transfers(
     max_daily = int(mr["max_daily_transfers"])
     national_only = bool(mr["national_transfers_only"])
     dual_auth = bool(mr["dual_authorisation_required"])
+    window_mode = str(mr["window_mode"])
 
+    accepted_timestamps: List[datetime] = []
     in_scope_count = 0
     triggered_count = 0
     results: List[Dict[str, Any]] = []
@@ -446,6 +495,16 @@ def evaluate_rule_against_transfers(
         is_gb = prefix == "GB"
         iban_ok, iban_note = validate_iban_mod97(cleaned_iban)
 
+        tx_time = _parse_utc(tx["timestamp_utc"]) if tx.get("timestamp_utc") else None
+        if tx_time is not None:
+            if window_mode == "UTC_CALENDAR_DAY":
+                current_count = sum(1 for t in accepted_timestamps if t.date() == tx_time.date())
+            else:
+                cutoff = tx_time - timedelta(hours=24)
+                current_count = sum(1 for t in accepted_timestamps if cutoff < t <= tx_time)
+        else:
+            current_count = len(accepted_timestamps)
+
         reasons: List[str] = []
         amount_gbp = int(tx.get("amount_gbp", 0))
 
@@ -453,7 +512,7 @@ def evaluate_rule_against_transfers(
             reasons.append("AMOUNT_CAP")
         if national_only and not is_gb:
             reasons.append("INTERNATIONAL_BLOCK")
-        if (in_scope_count + 1) > max_daily:
+        if (current_count + 1) > max_daily:
             reasons.append("DAILY_COUNT_CAP")
         if dual_auth and not tx.get("secondary_approver_id"):
             reasons.append("MISSING_SECOND_APPROVER")
@@ -461,6 +520,8 @@ def evaluate_rule_against_transfers(
         in_scope = len(reasons) == 0
         if in_scope:
             in_scope_count += 1
+            if tx_time is not None:
+                accepted_timestamps.append(tx_time)
             rule_status = "IN SCOPE (PASSES RULE)"
         else:
             triggered_count += 1
@@ -478,6 +539,7 @@ def evaluate_rule_against_transfers(
             {
                 "test_id": tx["test_id"],
                 "label": tx.get("label", f"{tx['test_id']}: {amount_gbp:,} GBP to {prefix}"),
+                "timestamp_utc": tx.get("timestamp_utc", ""),
                 "amount_gbp": amount_gbp,
                 "iban": cleaned_iban,
                 "corridor": "DOMESTIC (GB)" if is_gb else f"INTERNATIONAL ({prefix})",
@@ -506,6 +568,7 @@ def render_standalone_test_code(
     transfers_literal = json.dumps(transfers, indent=2)
     lines = [
         '"""Deterministic Rule Check Against Sample Transfers."""',
+        "from datetime import datetime, timedelta",
         "import hashlib",
         "import json",
         "",
@@ -517,23 +580,39 @@ def render_standalone_test_code(
         '    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)',
         '    return hashlib.sha256(raw.encode("utf-8")).hexdigest()',
         "",
+        "def parse_utc(ts: str) -> datetime:",
+        '    return datetime.fromisoformat(ts.replace("Z", "+00:00"))',
+        "",
         "def run_check() -> None:",
         '    mr = BRIDGE_HANDOFF["machine_rule"]',
         '    assert canonical_sha256(mr) == BRIDGE_HANDOFF["payload_sha256"], "RFC 8785 SHA-256 mismatch"',
+        '    window_mode = str(mr["window_mode"])',
+        "    accepted_timestamps = []",
         "    in_scope = 0",
         "    for tx in TRANSFERS:",
         '        iban = "".join(tx["iban"].split()).upper()',
+        '        tx_time = parse_utc(tx["timestamp_utc"]) if tx.get("timestamp_utc") else None',
+        "        if tx_time is not None:",
+        '            if window_mode == "UTC_CALENDAR_DAY":',
+        "                current_count = sum(1 for t in accepted_timestamps if t.date() == tx_time.date())",
+        "            else:",
+        "                cutoff = tx_time - timedelta(hours=24)",
+        "                current_count = sum(1 for t in accepted_timestamps if cutoff < t <= tx_time)",
+        "        else:",
+        "            current_count = len(accepted_timestamps)",
         "        reasons = []",
         '        if tx["amount_gbp"] > int(mr["max_single_payment_gbp"]):',
         '            reasons.append("AMOUNT_CAP")',
         '        if bool(mr["national_transfers_only"]) and not iban.startswith("GB"):',
         '            reasons.append("INTERNATIONAL_BLOCK")',
-        '        if in_scope + 1 > int(mr["max_daily_transfers"]):',
+        '        if current_count + 1 > int(mr["max_daily_transfers"]):',
         '            reasons.append("DAILY_COUNT_CAP")',
         '        if bool(mr["dual_authorisation_required"]) and not tx.get("secondary_approver_id"):',
         '            reasons.append("MISSING_SECOND_APPROVER")',
         "        if not reasons:",
         "            in_scope += 1",
+        "            if tx_time is not None:",
+        "                accepted_timestamps.append(tx_time)",
         '            print(f"{tx[\'test_id\']}: IN SCOPE (in_scope={in_scope})")',
         "        else:",
         '            print(f"{tx[\'test_id\']}: RULE TRIGGERED ({ \' & \'.join(reasons) })")',
@@ -554,10 +633,10 @@ def create_new_handoff_pack() -> Dict[str, Any]:
         "source_repo_ref": SOURCE_REPO_REF,
         "pack_role": (
             "Compiled rule and Negative UAT handoff pack prepared for delivery to a target "
-            "enforcement engine (such as the NC25SOL ledger or an alternative enforcement gate)."
+            "enforcement engine (such as the NC25OL ledger or an alternative enforcement gate)."
         ),
-        "target_enforcement_engine_profile": "NC25SOL v01.13.01 (pilot profile 0.2.0)",
-        "target_engine": "NC25SOL v01.13.01 (pilot profile 0.2.0)",
+        "target_enforcement_engine_profile": "NC25OL v01.13.01 (pilot profile 0.2.0)",
+        "target_engine": "NC25OL v01.13.01 (pilot profile 0.2.0)",
         "rules": [],
     }
 
@@ -565,15 +644,16 @@ def create_new_handoff_pack() -> Dict[str, Any]:
 def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
     target_profile = pack.get(
         "target_enforcement_engine_profile",
-        pack.get("target_engine", "NC25SOL v01.13.01 (pilot profile 0.2.0)"),
+        pack.get("target_engine", "NC25OL v01.13.01 (pilot profile 0.2.0)"),
     )
     lines = [
         "# Custom Rule Bridge Handoff & Negative UAT Test Pack (GBP)",
         f"- **Pack ID:** {pack['pack_id']}",
+        f"- **Pack SHA-256 (RFC 8785):** {pack.get('pack_sha256', 'N/A')}",
         f"- **Created (UTC):** {pack['created_utc']}",
         f"- **Workbench Version:** {pack.get('workbench_version', WORKBENCH_VERSION)}",
         f"- **Reference Repo:** {pack.get('source_repo_ref', SOURCE_REPO_REF)}",
-        f"- **Pack Role:** {pack.get('pack_role', 'Compiled rule and Negative UAT handoff package prepared for delivery to a target enforcement engine (such as the NC25SOL ledger or an alternative enforcement gate); not proof of live ledger execution.')}",
+        f"- **Pack Role:** {pack.get('pack_role', 'Compiled rule and Negative UAT handoff package prepared for delivery to a target enforcement engine (such as the NC25OL ledger or an alternative enforcement gate); not proof of live ledger execution.')}",
         f"- **Target Enforcement Engine / Profile (Handoff Destination):** {target_profile}",
         f"- **Recorded Rules:** {len(pack['rules'])}",
         "",
@@ -583,24 +663,24 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
     ]
     for entry in pack["rules"]:
         h = entry["bridge_handoff"]
-        nc25sol = entry.get("nc25sol_handoff", {})
+        nc25ol = entry.get("nc25ol_handoff", {})
         mr = h["machine_rule"]
         ag = h.get("authority_grant", {})
         gc = entry["governance_checks"]
-        nc25sol_hash = str(nc25sol.get("nc25sol_package_sha256", ""))[:16]
-        nc25sol_display = f"{nc25sol_hash}..." if nc25sol_hash else "N/A"
+        nc25ol_hash = str(nc25ol.get("nc25ol_package_sha256", ""))[:16]
+        nc25ol_display = f"{nc25ol_hash}..." if nc25ol_hash else "N/A"
         lines.append(
             f"| {mr['receipt_id']} | {mr['account_type']} | {mr['max_single_payment_gbp']:,} | "
             f"{mr['max_daily_transfers']} | {mr['window_mode']} | {mr['window_carryover_policy']} | "
             f"{mr['dual_authorisation_required']} | {mr['national_transfers_only']} | "
             f"{ag.get('valid_from', '')} | {ag.get('valid_until', '')} | "
-            f"{h['payload_sha256'][:16]}... | {nc25sol_display} | {gc['test_author_id']} | {gc['approver_id']} |"
+            f"{h['payload_sha256'][:16]}... | {nc25ol_display} | {gc['test_author_id']} | {gc['approver_id']} |"
         )
 
     lines.extend(["", "---", ""])
     for idx, entry in enumerate(pack["rules"], start=1):
         h = entry["bridge_handoff"]
-        nc25sol = entry.get("nc25sol_handoff", {})
+        nc25ol = entry.get("nc25ol_handoff", {})
         mr = h["machine_rule"]
         ag = h.get("authority_grant", {})
         lines.extend(
@@ -611,29 +691,29 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
                 f"- **Validity Window (UTC):** `{ag.get('valid_from', '')}` to `{ag.get('valid_until', '')}`",
                 f"- **Payload SHA-256 (RFC 8785):** `{h['payload_sha256']}`",
                 f"- **Handoff HMAC-SHA256:** `{h['handoff_hmac_sha256']}`",
-                f"- **Target Enforcement Handoff Package SHA-256:** `{nc25sol.get('nc25sol_package_sha256', 'N/A')}`",
+                f"- **Target Enforcement Handoff Package SHA-256:** `{nc25ol.get('nc25ol_package_sha256', 'N/A')}`",
                 "",
                 "### Bridge Handoff JSON",
                 "```json",
                 json.dumps(h, indent=2),
                 "```",
                 "",
-                "### Target Enforcement Handoff Payload (NC25SOL Profile)",
+                "### Target Enforcement Handoff Payload (NC25OL Profile)",
                 "*Compiled handoff payload prepared for delivery to a target enforcement engine (such as Max's ledger or an alternative enforcement gate); does not represent execution confirmation from the target engine.*",
                 "```json",
-                json.dumps(nc25sol, indent=2),
+                json.dumps(nc25ol, indent=2),
                 "```",
                 "",
-                "### Negative UAT Tests & Expected Results (T1-T9)",
-                "*Pre-execution Negative UAT rule-compilation check run in the workbench against synthetic GBP transfers (T1 through T9) prior to handoff to a target enforcement engine.*",
-                "| Transfer | Amount (GBP) | Corridor | Rule Check | Reason Code(s) | Expected Business Result | In-Scope Count |",
-                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+                "### Negative UAT Tests & Expected Results (T1-T11)",
+                "*Pre-execution Negative UAT rule-compilation check run in the workbench against synthetic GBP transfers (T1 through T11, including midnight boundary pair T10/T11) prior to handoff to a target enforcement engine.*",
+                "| Transfer | Timestamp (UTC) | Amount (GBP) | Corridor | Rule Check | Reason Code(s) | Expected Business Result | In-Scope Count |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
             ]
         )
         for r in entry["transfer_results"]:
             reasons_txt = " & ".join(r["reasons"]) if r["reasons"] else "NONE"
             lines.append(
-                f"| `{r['test_id']}` | {r['amount_gbp']:,} | {r['corridor']} | `{r['rule_status']}` | "
+                f"| `{r['test_id']}` | `{r.get('timestamp_utc', '')}` | {r['amount_gbp']:,} | {r['corridor']} | `{r['rule_status']}` | "
                 f"`{reasons_txt}` | {r['expected_business_result']} | {r['in_scope_count_after']} |"
             )
         lines.extend(["", "---", ""])
@@ -644,8 +724,8 @@ if "engine" not in st.session_state:
     st.session_state.engine = GovernanceEngine()
 if "compiled_handoff_snapshot" not in st.session_state:
     st.session_state.compiled_handoff_snapshot = None
-if "nc25sol_handoff_visible" not in st.session_state:
-    st.session_state.nc25sol_handoff_visible = False
+if "nc25ol_handoff_visible" not in st.session_state:
+    st.session_state.nc25ol_handoff_visible = False
 if "standalone_script_visible" not in st.session_state:
     st.session_state.standalone_script_visible = False
 if "custom_transfers" not in st.session_state:
@@ -820,7 +900,7 @@ with tab1:
         st.markdown("### Foundation and Architecture Attribution")
         st.write(
             "**Maksim Barziankou (Core Foundation & Architecture):** Core architecture and proprietary assets "
-            "covering the NC25SOL Axiomatic Foundation, mapping matrices, TECTONICA Spectrum, and deterministic Ledger architecture."
+            "covering the NC25OL Axiomatic Foundation, mapping matrices, TECTONICA Spectrum, and deterministic Ledger architecture."
         )
 
     chain_valid, _ = engine.ledger.verify_chain(engine.ledger.records)
@@ -939,7 +1019,6 @@ with tab3:
             key="b_carry_custom",
         )
 
-        # Plain-business explanations directly beneath Window Mode & Rule Update / Carryover Behavior
         w_exp1, w_exp2 = st.columns(2)
         with w_exp1:
             st.caption(f"**{WINDOW_MODE_LABELS[window_mode]}:** {WINDOW_MODE_DESCRIPTIONS[window_mode]}")
@@ -1009,7 +1088,7 @@ with tab3:
         }
 
         preview_handoff = build_bridge_handoff_payload(current_cfg)
-        preview_nc25sol = build_nc25sol_bridge_handoff_payload(current_cfg)
+        preview_nc25ol = build_nc25ol_bridge_handoff_payload(current_cfg)
         signoff_valid, signoff_errors = validate_signoff_controls(
             test_author_role=test_author_role,
             test_author_password=test_author_password,
@@ -1034,7 +1113,7 @@ with tab3:
                 "config": current_cfg,
                 "human_rule_text": build_human_rule_text(current_cfg),
                 "bridge_handoff": preview_handoff,
-                "nc25sol_handoff": preview_nc25sol,
+                "nc25ol_handoff": preview_nc25ol,
             }
             st.session_state.custom_transfers = []
 
@@ -1046,7 +1125,7 @@ with tab3:
                 "config": current_cfg,
                 "human_rule_text": build_human_rule_text(current_cfg),
                 "bridge_handoff": preview_handoff,
-                "nc25sol_handoff": preview_nc25sol,
+                "nc25ol_handoff": preview_nc25ol,
             }
             st.session_state.compiled_handoff_snapshot = snap
 
@@ -1063,7 +1142,7 @@ with tab3:
             )
 
             h = snap["bridge_handoff"]
-            nc25sol_h = snap["nc25sol_handoff"]
+            nc25ol_h = snap["nc25ol_handoff"]
             mr = h["machine_rule"]
             ag = h.get("authority_grant", {})
             left_col, right_col = st.columns(2)
@@ -1083,28 +1162,28 @@ with tab3:
                 st.write(f"- **Domestic GB Only:** `{mr['national_transfers_only']}`")
                 st.write(f"- **Valid From (UTC):** `{ag.get('valid_from', '')}`")
                 st.write(f"- **Valid Until (UTC):** `{ag.get('valid_until', '')}`")
-                st.write(f"- **Target Enforcement Handoff Package SHA-256:** `{nc25sol_h.get('nc25sol_package_sha256', '')}`")
+                st.write(f"- **Target Enforcement Handoff Package SHA-256:** `{nc25ol_h.get('nc25ol_package_sha256', '')}`")
 
             with right_col:
                 st.markdown("**Cryptographic & Structured Rule Package (Bridge Handoff)**")
                 st.code(json.dumps(h, indent=2), language="json")
 
-                nc25sol_btn_label = (
+                nc25ol_btn_label = (
                     "Hide Target Enforcement Handoff Payload"
-                    if st.session_state.nc25sol_handoff_visible
+                    if st.session_state.nc25ol_handoff_visible
                     else "View Target Enforcement Handoff Payload"
                 )
-                if st.button(nc25sol_btn_label, key="v2_toggle_nc25sol_btn"):
-                    st.session_state.nc25sol_handoff_visible = not st.session_state.nc25sol_handoff_visible
+                if st.button(nc25ol_btn_label, key="v2_toggle_nc25ol_btn"):
+                    st.session_state.nc25ol_handoff_visible = not st.session_state.nc25ol_handoff_visible
                     st.rerun()
 
-                if st.session_state.nc25sol_handoff_visible:
+                if st.session_state.nc25ol_handoff_visible:
                     st.markdown("**Target Enforcement Handoff Payload (Included in Export Pack)**")
                     st.caption(
                         "Compiled handoff payload prepared for delivery to a target enforcement engine "
                         "(such as Max's ledger or another enforcement gate); not proof of live execution."
                     )
-                    st.code(json.dumps(nc25sol_h, indent=2), language="json")
+                    st.code(json.dumps(nc25ol_h, indent=2), language="json")
 
     with st.container(border=True):
         st.markdown("### 3. Created Rule & Negative UAT Results")
@@ -1128,12 +1207,13 @@ with tab3:
 
             st.markdown("#### 1. Add Custom Negative UAT Test Case")
             with st.form("add_custom_transfer_form", clear_on_submit=True):
-                t1, t2, t3, t4, t5 = st.columns(5)
+                t1, t2, t3, t4, t5, t6 = st.columns(6)
                 c_tx_id = t1.text_input("Test ID", value=f"T{len(all_transfers) + 1}")
-                c_amount = t2.number_input("Amount (GBP)", min_value=1, max_value=100000000, value=1000, step=100)
-                c_iban = t3.text_input("Destination IBAN", value="GB29 NWBK 6016 1331 9268 19")
-                c_prim = t4.text_input("Primary Approver", value="UK-OPS-LEAD-01")
-                c_sec = t5.text_input("Secondary Approver (or null)", value="UK-RISK-DIR-02")
+                c_ts = t2.text_input("Timestamp (UTC)", value="2026-12-16T01:00:00Z")
+                c_amount = t3.number_input("Amount (GBP)", min_value=1, max_value=100000000, value=1000, step=100)
+                c_iban = t4.text_input("Destination IBAN", value="GB29 NWBK 6016 1331 9268 19")
+                c_prim = t5.text_input("Primary Approver", value="UK-OPS-LEAD-01")
+                c_sec = t6.text_input("Secondary Approver (or null)", value="UK-RISK-DIR-02")
 
                 if st.form_submit_button("Append Test Case"):
                     sec_clean = None if c_sec.strip() in {"", "null", "NULL", "None"} else c_sec.strip()
@@ -1141,6 +1221,7 @@ with tab3:
                         {
                             "test_id": c_tx_id.strip(),
                             "label": f"{c_tx_id.strip()}: {int(c_amount):,} GBP to {c_iban.strip()[:2].upper()}",
+                            "timestamp_utc": c_ts.strip(),
                             "amount_gbp": int(c_amount),
                             "iban": c_iban.strip(),
                             "primary_approver_id": c_prim.strip(),
@@ -1159,6 +1240,7 @@ with tab3:
                 df_rows.append(
                     {
                         "Test ID": r["test_id"],
+                        "Timestamp (UTC)": r.get("timestamp_utc", ""),
                         "Amount (GBP)": f"{r['amount_gbp']:,}",
                         "Corridor": r["corridor"],
                         "IBAN Mod-97": r["iban_mod97_trace"],
@@ -1204,14 +1286,16 @@ with tab3:
                     use_container_width=True,
                 ):
                     saved_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    author_id = ROLE_IDS.get(snap["config"]["test_author_role"], snap["config"]["test_author_role"])
+                    approver_id = ROLE_IDS.get(snap["config"]["approver_role"], snap["config"]["approver_role"])
                     entry = {
                         "saved_at_utc": saved_utc,
                         "human_rule_text": snap["human_rule_text"],
                         "bridge_handoff": snap["bridge_handoff"],
-                        "nc25sol_handoff": snap["nc25sol_handoff"],
+                        "nc25ol_handoff": snap["nc25ol_handoff"],
                         "governance_checks": {
-                            "test_author_id": snap["config"]["test_author_role"],
-                            "approver_id": snap["config"]["approver_role"],
+                            "test_author_id": author_id,
+                            "approver_id": approver_id,
                             "dual_verification_confirmed": dual_verified,
                         },
                         "transfer_results": tx_results,
@@ -1251,11 +1335,11 @@ with tab3:
             audit_rows = []
             for r in pack["rules"]:
                 h = r["bridge_handoff"]
-                nc25sol = r.get("nc25sol_handoff", {})
+                nc25ol = r.get("nc25ol_handoff", {})
                 mr = h["machine_rule"]
                 ag = h.get("authority_grant", {})
                 gc = r["governance_checks"]
-                nc25sol_hash = str(nc25sol.get("nc25sol_package_sha256", ""))[:16]
+                nc25ol_hash = str(nc25ol.get("nc25ol_package_sha256", ""))[:16]
                 audit_rows.append(
                     {
                         "Receipt ID": mr["receipt_id"],
@@ -1267,7 +1351,7 @@ with tab3:
                         "Valid From": ag.get("valid_from", ""),
                         "Valid Until": ag.get("valid_until", ""),
                         "Payload SHA-256": h["payload_sha256"][:16] + "...",
-                        "Handoff Package SHA-256": f"{nc25sol_hash}..." if nc25sol_hash else "N/A",
+                        "Handoff Package SHA-256": f"{nc25ol_hash}..." if nc25ol_hash else "N/A",
                         "Test Author": gc["test_author_id"],
                         "Approver": gc["approver_id"],
                     }
@@ -1287,19 +1371,19 @@ with tab3:
                     st.session_state.handoff_pack["rules"].pop(idx)
                     st.rerun()
 
+            finalized_pack = with_pack_sha256(pack)
             dl1, dl2 = st.columns(2)
             dl1.download_button(
                 label="Download Export Pack (Markdown)",
-                data=render_markdown_handoff_pack(pack),
-                file_name=f"{pack['pack_id']}_export.md",
+                data=render_markdown_handoff_pack(finalized_pack),
+                file_name=f"{finalized_pack['pack_id']}_export.md",
                 mime="text/markdown",
                 use_container_width=True,
             )
             dl2.download_button(
                 label="Download Bridge Handoff Pack (JSON)",
-                data=canonical_json(pack),
-                file_name=f"{pack['pack_id']}_handoff.json",
+                data=canonical_json(finalized_pack),
+                file_name=f"{finalized_pack['pack_id']}_handoff.json",
                 mime="application/json",
                 use_container_width=True,
             )
-
