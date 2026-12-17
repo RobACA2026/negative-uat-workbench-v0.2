@@ -100,7 +100,7 @@ ROLE_IDS: Dict[str, str] = {
 }
 
 ROLE_PASSWORDS: Dict[str, str] = {
-    "Elena Vance (Risk)": "password",
+    # "Elena Vance (Risk)" password revoked/expired
     "Marcus Sterling (Risk)": "password",
     "Clara Thorne (PM)": "password",
     "Julian Mercer (PM)": "password",
@@ -699,7 +699,7 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
                 "```",
                 "",
                 "### Target Enforcement Handoff Payload (NC25OL Profile)",
-                "*Compiled handoff payload prepared for delivery to a target enforcement engine (such as Max's ledger or an alternative enforcement gate); does not represent execution confirmation from the target engine.*",
+                "*Compiled handoff payload prepared for delivery to a target enforcement engine (such as an external deterministic ledger or an alternative enforcement gate); does not represent execution confirmation from the target engine.*",
                 "```json",
                 json.dumps(nc25ol, indent=2),
                 "```",
@@ -959,7 +959,7 @@ with tab3:
     st.subheader("Rule Builder & Negative UAT Test Generator")
     st.caption(
         "Compile a transfer rule and Negative UAT test cases into a handoff package for a target "
-        "enforcement engine (such as Max's ledger or another enforcement gate)."
+        "enforcement engine (such as an external deterministic ledger or enforcement gate)."
     )
 
     with st.container(border=True):
@@ -1181,7 +1181,7 @@ with tab3:
                     st.markdown("**Target Enforcement Handoff Payload (Included in Export Pack)**")
                     st.caption(
                         "Compiled handoff payload prepared for delivery to a target enforcement engine "
-                        "(such as Max's ledger or another enforcement gate); not proof of live execution."
+                        "(such as an external deterministic ledger or enforcement gate); not proof of live execution."
                     )
                     st.code(json.dumps(nc25ol_h, indent=2), language="json")
 
