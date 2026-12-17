@@ -100,7 +100,7 @@ ROLE_IDS: Dict[str, str] = {
 }
 
 ROLE_PASSWORDS: Dict[str, str] = {
-    # "Elena Vance (Risk)" password revoked/expired
+    "Elena Vance (Risk)": "password",
     "Marcus Sterling (Risk)": "password",
     "Clara Thorne (PM)": "password",
     "Julian Mercer (PM)": "password",
