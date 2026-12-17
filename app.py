@@ -18,6 +18,11 @@ from stress_simulator_48h import build_uat_vectors
 WORKBENCH_VERSION = "negative-uat-workbench-v0.3"
 SOURCE_REPO_REF = "Mippob/pilot-gbp"
 
+METRIC_CALIBRATION_NOTICE = (
+    "Pre-execution synthetic heuristics and Negative UAT checks are advisory "
+    "until calibrated with explicit mapping witnesses in the target enforcement engine."
+)
+
 st.set_page_config(
     page_title="Negative UAT Workbench",
     layout="wide",
@@ -425,6 +430,7 @@ def build_bridge_handoff_payload(
         "machine_rule": machine_rule,
         "authority_grant": authority_grant,
         "structural_budget": structural_budget,
+        "metric_calibration_notice": METRIC_CALIBRATION_NOTICE,
         "payload_sha256": payload_sha256,
         "handoff_hmac_sha256": handoff_hmac_sha256,
         "signature_check": "VERIFIED",
@@ -442,6 +448,18 @@ def build_nc25ol_bridge_handoff_payload(
         "handoff_mode": "COMPILED_HANDOFF_FOR_TARGET_ENFORCEMENT_ENGINE",
         "target_profile": "NC25OL v01.13.01 (pilot profile 0.2.0)",
         "canonicalization": base_handoff["canonicalization"],
+        "evaluation_and_witnesses": {
+            "candidate_package_status": "BRIDGE_CANDIDATE_ONLY",
+            "tectonica_evaluation_status": "PENDING_EXPLICIT_WITNESS_CALIBRATION",
+            "mapping_witnesses": [],
+            "enforcement_status": "NOT_YET_ISSUED_NO_SINGLE_USE_PERMIT",
+        },
+        "permit_and_executor_boundary": {
+            "permits_issued_by_workbench": False,
+            "single_use_permit_status": "UNISSUED_REQUIRES_EXECUTOR_GATE",
+            "replay_and_nonce_enforcement": "EXECUTOR_SIDE_ONLY",
+        },
+        "metric_calibration_notice": METRIC_CALIBRATION_NOTICE,
         "machine_rule": base_handoff["machine_rule"],
         "authority_grant": base_handoff["authority_grant"],
         "structural_budget": base_handoff["structural_budget"],
@@ -660,6 +678,7 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
         f"- **Reference Repo:** {pack.get('source_repo_ref', SOURCE_REPO_REF)}",
         f"- **Pack Role:** {pack.get('pack_role', 'Compiled rule and Negative UAT handoff package prepared for delivery to a target enforcement engine (such as the NC25OL ledger or an alternative enforcement gate); not proof of live ledger execution.')}",
         f"- **Target Enforcement Engine / Profile (Handoff Destination):** {target_profile}",
+        f"- **Metric Calibration Notice:** {METRIC_CALIBRATION_NOTICE}",
         f"- **Recorded Rules:** {len(pack['rules'])}",
         "",
         "## Audit Trail",
@@ -686,6 +705,8 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
     for idx, entry in enumerate(pack["rules"], start=1):
         h = entry["bridge_handoff"]
         nc25ol = entry.get("nc25ol_handoff", {})
+        eval_w = nc25ol.get("evaluation_and_witnesses", {})
+        boundary = nc25ol.get("permit_and_executor_boundary", {})
         mr = h["machine_rule"]
         ag = h.get("authority_grant", {})
         lines.extend(
@@ -694,6 +715,12 @@ def render_markdown_handoff_pack(pack: Dict[str, Any]) -> str:
                 f"- **Summary:** {entry['human_rule_text']}",
                 f"- **Window Mode:** `{mr['window_mode']}` | **Carryover Policy:** `{mr['window_carryover_policy']}`",
                 f"- **Validity Window (UTC):** `{ag.get('valid_from', '')}` to `{ag.get('valid_until', '')}`",
+                f"- **Candidate Package Status:** `{eval_w.get('candidate_package_status', 'BRIDGE_CANDIDATE_ONLY')}`",
+                f"- **TECTONICA Evaluation Status:** `{eval_w.get('tectonica_evaluation_status', 'PENDING_EXPLICIT_WITNESS_CALIBRATION')}`",
+                f"- **Permits Issued by Workbench:** `{boundary.get('permits_issued_by_workbench', False)}`",
+                f"- **Single-Use Permit Status:** `{boundary.get('single_use_permit_status', 'UNISSUED_REQUIRES_EXECUTOR_GATE')}`",
+                f"- **Replay and Nonce Enforcement:** `{boundary.get('replay_and_nonce_enforcement', 'EXECUTOR_SIDE_ONLY')}`",
+                f"- **Metric Calibration Notice:** _{nc25ol.get('metric_calibration_notice', METRIC_CALIBRATION_NOTICE)}_",
                 f"- **Payload SHA-256 (RFC 8785):** `{h['payload_sha256']}`",
                 f"- **Handoff HMAC-SHA256:** `{h['handoff_hmac_sha256']}`",
                 f"- **Target Enforcement Handoff Package SHA-256:** `{nc25ol.get('nc25ol_package_sha256', 'N/A')}`",
@@ -741,6 +768,24 @@ if "pack_reset_notice" not in st.session_state:
     st.session_state.pack_reset_notice = None
 
 engine = st.session_state.engine
+
+with st.sidebar:
+    st.header("Workbench Controls")
+    with st.expander("Advanced / Target Engine Budget", expanded=False):
+        selected_budget_total = st.selectbox(
+            "Structural Budget Capacity",
+            options=STRUCTURAL_BUDGET_TOTAL_OPTIONS,
+            index=0,
+            key="sidebar_budget_total",
+            help="Total structural budget capacity or omit to carry over from baseline.",
+        )
+        selected_budget_rate = st.selectbox(
+            "Structural Cost Per Permit",
+            options=STRUCTURAL_BUDGET_RATE_OPTIONS,
+            index=0,
+            key="sidebar_budget_rate",
+            help="Fixed structural overhead assessed per issued execution permit.",
+        )
 
 st.title("Negative UAT Workbench")
 st.caption(
@@ -913,6 +958,7 @@ with tab1:
     c1.metric("Deterministic Boundary Vectors", "18 / 18")
     c2.metric("Shadow Simulation Status", "PASS" if os.path.exists("shadow_48h_report.json") else "READY")
     c3.metric("Ledger Chain Integrity", "VERIFIED" if chain_valid else "BROKEN")
+    st.caption(METRIC_CALIBRATION_NOTICE)
 
     if os.path.exists("shadow_48h_report.json"):
         with st.expander("Latest 48-Hour Shadow Run Evidence", expanded=False):
@@ -1084,8 +1130,8 @@ with tab3:
             "national_transfers_only": bool(national_transfers_only),
             "window_mode": window_mode,
             "window_carryover_policy": window_carryover_policy,
-            "budget_total_option": "1000",
-            "budget_rate": 1,
+            "budget_total_option": selected_budget_total,
+            "budget_rate": int(selected_budget_rate),
             "valid_from": valid_from_utc,
             "valid_until": valid_until_utc,
             "test_author_role": test_author_role,
@@ -1209,6 +1255,7 @@ with tab3:
             m1.metric("Test Cases Evaluated", tx_summary["total_cases"])
             m2.metric("In Scope (Passes Rule)", tx_summary["in_scope_count"])
             m3.metric("Rule Triggered (Blocked)", tx_summary["triggered_count"])
+            st.caption(METRIC_CALIBRATION_NOTICE)
 
             st.markdown("#### 1. Add Custom Negative UAT Test Case")
             with st.form("add_custom_transfer_form", clear_on_submit=True):
